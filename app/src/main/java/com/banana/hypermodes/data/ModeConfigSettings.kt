@@ -89,7 +89,15 @@ internal object ModeConfigSettings {
         if (!fingerprint(current).contentEquals(request.getByteArray(EXPECTED))) {
             return result(ModeConfigWriteResult.CONFLICT)
         }
-        val updated = request.getString(REPLACEMENT)
+        val updated = try {
+            request.getString(REPLACEMENT)?.let {
+                ConfigParser.prepareCommit(current, it, System.currentTimeMillis())
+            }
+        } catch (_: IllegalArgumentException) {
+            return result(ModeConfigWriteResult.FAILED)
+        } catch (_: ArithmeticException) {
+            return result(ModeConfigWriteResult.FAILED)
+        }
         val committed = current == updated || (
             Settings.Global.putString(context.contentResolver, KEY, updated) && read(context) == updated
         )

@@ -58,6 +58,7 @@ class ModeControlBridgeTest {
     fun `deactivating the current mode preserves the last mode`() {
         ModeStore.save(context, DefaultModes.get())
         ModeControlBridge.activateMode(context, "bedtime")
+        val active = ConfigParser.parseConfig(Settings.Global.getString(context.contentResolver, ModeStore.CONFIG_KEY))
 
         ModeControlBridge.deactivateMode(context, "bedtime")
 
@@ -65,6 +66,9 @@ class ModeControlBridgeTest {
         val config = ConfigParser.parseConfig(stored)
         assertEquals(null, config.activeModeId)
         assertEquals("bedtime", config.lastModeId)
+        assertEquals(active.revision + 1, config.revision)
+        assertTrue(active.activeModeChangedAt != null)
+        assertTrue(config.activeModeChangedAt != null && config.activeModeChangedAt >= active.activeModeChangedAt!!)
     }
 
     @Test

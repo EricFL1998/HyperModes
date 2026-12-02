@@ -242,5 +242,9 @@ data class FullConfig(
     val lastModeId: String? = null,
     val modes: List<ModeConfig>,
     /** Records manually dismissed scheduled modes: modeId -> dismissTimestamp. */
-    val dismissedModes: Map<String, Long> = emptyMap()
+    val dismissedModes: Map<String, Long> = emptyMap(),
+    val version: Int = 1,
+    val revision: Long = 0,
+    /** Epoch milliseconds of the last committed active-mode change, if known. */
+    val activeModeChangedAt: Long? = null
 )

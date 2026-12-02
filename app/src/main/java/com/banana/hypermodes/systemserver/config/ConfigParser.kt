@@ -1,7 +1,7 @@
 package com.banana.hypermodes.systemserver.config
 
-import android.util.Log
 import com.banana.hypermodes.utils.HyperLog
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.encodeToString
 
 /**
@@ -163,6 +164,27 @@ object ConfigParser {
      */
     fun serializeConfig(config: FullConfig): String {
         return json.encodeToString(config)
+    }
+
+    /** Assign metadata at the commit point so every writer uses the same revision. */
+    internal fun prepareCommit(previous: String?, replacement: String, changedAt: Long): String {
+        if (previous == replacement) return replacement
+        val old = try {
+            previous?.let(json::parseToJsonElement) as? JsonObject
+        } catch (_: SerializationException) {
+            null
+        }
+        val new = json.parseToJsonElement(replacement) as? JsonObject
+            ?: throw SerializationException("Expected a mode configuration object")
+        val before = old?.get("activeModeId") ?: JsonNull
+        val after = new["activeModeId"] ?: JsonNull
+        val revision = ((old?.get("revision") as? JsonPrimitive)?.longOrNull ?: 0L).coerceAtLeast(0)
+        return JsonObject(new.toMutableMap().apply {
+            put("version", JsonPrimitive(1))
+            put("revision", JsonPrimitive(Math.incrementExact(revision)))
+            put("activeModeChangedAt", if (before != after) JsonPrimitive(changedAt)
+                else old?.get("activeModeChangedAt") ?: JsonNull)
+        }).toString()
     }
 
     /**

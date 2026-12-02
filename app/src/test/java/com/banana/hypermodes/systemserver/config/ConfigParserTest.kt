@@ -6,6 +6,24 @@ import org.junit.Test
 class ConfigParserTest {
 
     @Test
+    fun recordsModeChangesWithoutReplacingTheTimestampOnConfigEdits() {
+        val legacy = """{"modes":[]}"""
+        val active = ConfigParser.prepareCommit(legacy, """{"activeModeId":"bedtime","modes":[]}""", 100L)
+        val edit = ConfigParser.prepareCommit(active, """{"activeModeId":"bedtime","lastModeId":"bedtime","modes":[]}""", 200L)
+        val inactive = ConfigParser.prepareCommit(edit, """{"modes":[]}""", 300L)
+
+        assertNull(ConfigParser.parseConfig(legacy).activeModeChangedAt)
+        assertEquals(1, ConfigParser.parseConfig(active).version)
+        assertEquals(1L, ConfigParser.parseConfig(active).revision)
+        assertEquals(100L, ConfigParser.parseConfig(active).activeModeChangedAt)
+        assertEquals(2L, ConfigParser.parseConfig(edit).revision)
+        assertEquals(100L, ConfigParser.parseConfig(edit).activeModeChangedAt)
+        assertEquals(3L, ConfigParser.parseConfig(inactive).revision)
+        assertEquals(300L, ConfigParser.parseConfig(inactive).activeModeChangedAt)
+        assertEquals(inactive, ConfigParser.prepareCommit(inactive, inactive, 400L))
+    }
+
+    @Test
     fun testParseBasicConfig() {
         val json = """
         {
