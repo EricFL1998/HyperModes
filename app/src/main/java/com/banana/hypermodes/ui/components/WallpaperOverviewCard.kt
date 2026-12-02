@@ -80,6 +80,7 @@ fun WallpaperOverviewCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lock = wallpaper?.lock ?: systemWallpaper?.lock
 
     Card(
         modifier = modifier
@@ -100,15 +101,13 @@ fun WallpaperOverviewCard(
                 LockScreenMockup(
                     image = rememberWallpaperBitmap(
                         context = context,
-                        configuredPath = wallpaper?.lock?.imagePath
+                        configuredPath = lock?.imagePath
                             ?: systemWallpaper?.lock?.imagePath,
                         which = WallpaperManager.FLAG_LOCK,
                         refreshTick = refreshTick
                     ),
-                    lockscreenJson = wallpaper?.lock?.lockscreenJson
-                        ?: systemWallpaper?.lock?.lockscreenJson,
-                    subjectMaskPath = wallpaper?.lock?.subjectMaskPath
-                        ?: systemWallpaper?.lock?.subjectMaskPath,
+                    lockscreenJson = lock?.lockStyleJson ?: systemWallpaper?.lock?.lockStyleJson,
+                    subjectMaskPath = lock?.subjectMaskPath,
                     onClick = onLockClick,
                     modifier = Modifier.weight(1f)
                 )

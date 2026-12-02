@@ -51,6 +51,7 @@ import com.banana.hypermodes.ui.components.BatteryTriggerPickerDialog
 import com.banana.hypermodes.ui.components.HolidayTriggerPickerDialog
 import com.banana.hypermodes.ui.components.NfcTriggerPickerDialog
 import com.banana.hypermodes.ui.components.WallpaperOverviewCard
+import com.banana.hypermodes.ui.components.OfficialTemplatePreview
 import java.io.File
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -68,18 +69,25 @@ private fun lockItemChanged(before: WallpaperSet?, now: WallpaperSet?): Boolean 
     val b = now?.lock ?: return true
     // 语义比较：系统可能对保存的 JSON 做字段重排/补默认值，字符串不同不代表
     // 用户改了样式；比较关键样式字段（templateId/颜色/信息行等）判断真实变化。
-    if (!sameLockscreenJson(a.lockscreenJson, b.lockscreenJson)) return true
+    if (!sameLockscreenJson(a.lockStyleJson, b.lockStyleJson)) return true
+    if ((a.effectType ?: 0) != (b.effectType ?: 0)) return true
     return !sameImageFile(a.imagePath, b.imagePath)
 }
 
 /** 两个锁屏 JSON 是否表达同一样式（比较关键字段，忽略键顺序/补默认值）。 */
-private fun sameLockscreenJson(j1: String?, j2: String?): Boolean {
+internal fun sameLockscreenJson(j1: String?, j2: String?): Boolean {
     if (j1 == null || j2 == null) return j1 == j2
     if (j1 == j2) return true
     return runCatching {
-        val o1 = org.json.JSONObject(j1)
-        val o2 = org.json.JSONObject(j2)
-        sameSubFields(o1, o2, "clockInfo", CLOCK_INFO_FIELDS) &&
+        val o1 = OfficialTemplatePreview.lockscreenInfo(j1)
+        val o2 = OfficialTemplatePreview.lockscreenInfo(j2)
+        // Reuse the renderer's model so geometry and newly supported clock fields
+        // invalidate the preview together. Live weather/health content is incidental.
+        val clock1 = OfficialTemplatePreview.parseClockBeanFields(o1.toString())
+            ?.copy(presetWeatherJson = null, presetHealthJson = null)
+        val clock2 = OfficialTemplatePreview.parseClockBeanFields(o2.toString())
+            ?.copy(presetWeatherJson = null, presetHealthJson = null)
+        clock1 == clock2 &&
             sameSubFields(o1, o2, "doodle", DOODLE_FIELDS) &&
             sameSubFields(o1, o2, "smartFrame", SMART_FRAME_FIELDS) &&
             sameSubFields(o1, o2, "wallpaperInfo", WALLPAPER_INFO_FIELDS)
@@ -105,14 +113,6 @@ private fun optEquals(a: Any?, b: Any?): Boolean {
     val nb = if (b === org.json.JSONObject.NULL) null else b
     return na == nb
 }
-
-private val CLOCK_INFO_FIELDS = listOf(
-    "templateId", "primaryColor", "secondaryColor", "blendColor",
-    "secondaryBlendColor", "infoAreaColor", "isAutoPrimaryColor",
-    "isAutoSecondaryColor", "isDiffHourMinuteColor", "enableDiffusion",
-    "style", "clockWeight", "clockEffect", "extraFlag",
-    "classicLine1", "classicLine2", "classicLine3", "classicLine4", "classicLine5"
-)
 
 private val DOODLE_FIELDS = listOf("solidColor", "ribbonColor1", "ribbonColor2", "isAutoSolidColor")
 
@@ -325,7 +325,7 @@ internal fun ModeDetailScreen(
             val configured = editedMode.settings.wallpaper
             val staged = WallpaperSet(
                 lock = configured?.lock?.takeIf {
-                    !it.lockscreenJson.isNullOrEmpty() || !it.imagePath.isNullOrEmpty() ||
+                    !it.lockStyleJson.isNullOrEmpty() || !it.imagePath.isNullOrEmpty() ||
                         !it.sysImagePath.isNullOrEmpty()
                 } ?: baseline.lock,
                 desktop = configured?.desktop?.takeIf {
@@ -392,6 +392,7 @@ internal fun ModeDetailScreen(
                 } else {
                     false
                 }
+                if (saved) wallpaperRefreshTick++
                 val active = ModeStore.getCurrentActiveModeId(context) == editedMode.id
                 finishWallpaperEdit(editId, keepChanges = saved && active)
             }

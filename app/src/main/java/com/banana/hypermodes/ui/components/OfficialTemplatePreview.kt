@@ -580,16 +580,22 @@ object OfficialTemplatePreview {
         }
     }
 
+    internal fun lockscreenInfo(json: String): JSONObject {
+        val root = JSONObject(json)
+        return when (val info = root.opt("lockscreenInfo")) {
+            is JSONObject -> info
+            is String -> JSONObject(info)
+            else -> root
+        }
+    }
+
     /** 从真实锁屏 JSON 提取 ClockBean 需要的字段（字段名与官方 ClockBean 一致）。 */
     fun parseClockBeanFields(json: String?): ClockBeanFields? {
         if (json.isNullOrEmpty()) return null
         return runCatching {
-            val root = JSONObject(json)
-            val clock = root.optJSONObject("clockInfo")
-                ?: root.optJSONObject("lockscreenInfo")?.optJSONObject("clockInfo")
-                ?: return null
+            val root = lockscreenInfo(json)
+            val clock = root.optJSONObject("clockInfo") ?: return null
             val wallpaperInfo = root.optJSONObject("wallpaperInfo")
-                ?: root.optJSONObject("lockscreenInfo")?.optJSONObject("wallpaperInfo")
             ClockBeanFields(
                 templateId = clock.optString("templateId").takeIf { it.isNotEmpty() },
                 primaryColor = clock.optInt("primaryColor", 0),

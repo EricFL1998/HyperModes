@@ -111,7 +111,11 @@ data class WallpaperItem(
     val scrollEnabled: Boolean? = null,
     val effectType: Int? = null,
     val which: Int = 3
-)
+) {
+    internal val lockStyleJson: String?
+        get() = lockscreenJson?.takeIf { it.isNotBlank() }
+            ?: templateEditorJson?.takeIf { it.isNotBlank() }
+}
 
 /**
  * Triggers for automatic mode activation
