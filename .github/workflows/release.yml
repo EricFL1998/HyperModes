@@ -24,9 +24,6 @@ jobs:
         distribution: 'temurin'
         cache: gradle
 
-    - name: Install Android SDK 37.2
-      run: sdkmanager "platforms;android-37.2"
-
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
