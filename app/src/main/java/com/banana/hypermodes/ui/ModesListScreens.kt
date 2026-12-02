@@ -277,9 +277,7 @@ fun ModesListScreenContent(
 
     // Ask the hook for the real schedule whenever this screen is shown.
     LaunchedEffect(Unit) {
-        context.sendBroadcast(android.content.Intent(Protocol.ACTION_QUERY_SCHEDULE).apply {
-            setPackage(Protocol.TARGET_PACKAGE)
-        })
+        DeskClockState.sendCommand(context, Protocol.ACTION_QUERY_SCHEDULE)
     }
 
     // Live schedule from DeskClock (null until the hook replies)

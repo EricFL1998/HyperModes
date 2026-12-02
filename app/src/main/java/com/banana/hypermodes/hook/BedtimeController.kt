@@ -76,7 +76,7 @@ class BedtimeController(
 
     /** Read the persisted bedtime schedule exactly as the Clock app reads it:
      * sleep time from SharedPreferences, wake alarm from ContentProvider. */
-    fun querySchedule(): ScheduleInfo = try {
+    fun querySchedule(): ScheduleInfo? = try {
         val sleepHour = Reflect.callStatic(bedtimeUtil, "getSleepAlarmHour", context) as Int
         val sleepMin = Reflect.callStatic(bedtimeUtil, "getSleepAlarmMin", context) as Int
         val configured = Reflect.callStatic(bedtimeUtil, "bedTimeAlarmCompleted", context) as Boolean
@@ -106,7 +106,7 @@ class BedtimeController(
         ScheduleInfo(sleepHour, sleepMin, wakeHour, wakeMin, wakeEnabled, repeatDays, configured, isSkipped)
     } catch (t: Throwable) {
         log("querySchedule error: ${t.message}")
-        ScheduleInfo(22, 30, 7, 0, false, 0x7F, false, false)
+        null
     }
 
     /** Edit the persisted bedtime schedule.
@@ -458,12 +458,12 @@ class BedtimeController(
         return results
     }
 
-    /** Current 就寝提醒 lead time in minutes (default 15, -1 = none). */
-    fun querySleepReminder(): Int = try {
+    /** Current 就寝提醒 lead time in minutes (-1 = none). */
+    fun querySleepReminder(): Int? = try {
         Reflect.callStatic(bedtimeUtil, "getNotificationAdvTime", context) as Int
     } catch (t: Throwable) {
         log("querySleepReminder error: ${t.message}")
-        15
+        null
     }
 
     /**

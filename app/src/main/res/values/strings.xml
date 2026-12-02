@@ -199,6 +199,17 @@
     <string name="mode_symbol_study">Study</string>
     <string name="mode_symbol_smart_home">Smart home</string>
     <string name="mode_symbol_ai">AI</string>
+    <string name="automation_symbol_power">Power</string>
+    <string name="automation_symbol_refresh">Refresh</string>
+    <string name="automation_symbol_target">Target</string>
+    <string name="automation_symbol_notifications">Notifications</string>
+    <string name="automation_symbol_sun">Sun</string>
+    <string name="automation_symbol_phone">Phone</string>
+    <string name="automation_symbol_battery">Battery</string>
+    <string name="automation_symbol_settings">Settings</string>
+    <string name="automation_symbol_events">Events</string>
+    <string name="automation_symbol_experiments">Experiments</string>
+    <string name="automation_symbol_research">Research</string>
     <string name="rename">Rename</string>
     <string name="delete">Delete</string>
     <string name="turn_on_now">Turn on now</string>

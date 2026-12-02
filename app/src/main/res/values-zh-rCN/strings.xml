@@ -199,6 +199,17 @@
     <string name="mode_symbol_study">学习</string>
     <string name="mode_symbol_smart_home">智能家居</string>
     <string name="mode_symbol_ai">人工智能</string>
+    <string name="automation_symbol_power">电源</string>
+    <string name="automation_symbol_refresh">刷新</string>
+    <string name="automation_symbol_target">目标</string>
+    <string name="automation_symbol_notifications">通知</string>
+    <string name="automation_symbol_sun">太阳</string>
+    <string name="automation_symbol_phone">手机</string>
+    <string name="automation_symbol_battery">电池</string>
+    <string name="automation_symbol_settings">设置</string>
+    <string name="automation_symbol_events">活动</string>
+    <string name="automation_symbol_experiments">实验</string>
+    <string name="automation_symbol_research">研究</string>
     <string name="rename">重命名</string>
     <string name="delete">删除</string>
     <string name="turn_on_now">立即开启</string>

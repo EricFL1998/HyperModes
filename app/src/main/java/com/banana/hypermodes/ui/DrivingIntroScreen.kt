@@ -1,6 +1,7 @@
 package com.banana.hypermodes.ui
 
 import com.banana.hypermodes.ui.components.GlassBackButton
+import com.banana.hypermodes.ui.components.ModeIcon
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
@@ -14,7 +15,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -78,9 +78,9 @@ fun DrivingIntroScreen(
                         .padding(top = 48.dp, bottom = 32.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = "🚗",
-                        fontSize = 96.sp
+                    ModeIcon(
+                        "🚗",
+                        modifier = Modifier.size(96.dp)
                     )
                     Spacer(modifier = Modifier.height(32.dp))
                     Text(

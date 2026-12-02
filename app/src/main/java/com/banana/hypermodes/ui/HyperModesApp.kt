@@ -173,25 +173,7 @@ fun HyperModesApp() {
                 if (intent.action != Protocol.ACTION_RESULT ||
                     !isFromDeskClock(c, sentFromPackage, sentFromUid)
                 ) return
-                if (intent.hasExtra(Protocol.EXTRA_SLEEP_HOUR)) {
-                    DeskClockState.update(
-                        sleepHour = intent.getIntExtra(Protocol.EXTRA_SLEEP_HOUR, 22),
-                        sleepMin = intent.getIntExtra(Protocol.EXTRA_SLEEP_MIN, 30),
-                        wakeHour = intent.getIntExtra(Protocol.EXTRA_WAKE_HOUR, 7),
-                        wakeMin = intent.getIntExtra(Protocol.EXTRA_WAKE_MIN, 0),
-                        wakeEnabled = intent.getBooleanExtra(Protocol.EXTRA_WAKE_ENABLED, false),
-                        repeatDays = intent.getIntExtra(Protocol.EXTRA_REPEAT_DAYS, 0x7F),
-                        configured = intent.getBooleanExtra(Protocol.EXTRA_BEDTIME_CONFIGURED, true),
-                        reminderMinutes = intent.getIntExtra(Protocol.EXTRA_REMINDER_MINUTES, 15)
-                    )
-                    DeskClockState.persist(context)
-                }
-                if (intent.hasExtra(Protocol.EXTRA_IN_SLEEP_MODE)) {
-                    DeskClockState.updateBedtimeActive(
-                        context,
-                        intent.getBooleanExtra(Protocol.EXTRA_IN_SLEEP_MODE, false)
-                    )
-                }
+                intent.extras?.let { DeskClockState.applyResult(c, it) }
             }
         }
         androidx.core.content.ContextCompat.registerReceiver(
@@ -210,9 +192,7 @@ fun HyperModesApp() {
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                context.sendBroadcast(Intent(Protocol.ACTION_QUERY_SCHEDULE).apply {
-                    setPackage(Protocol.TARGET_PACKAGE)
-                })
+                DeskClockState.sendCommand(context, Protocol.ACTION_QUERY_SCHEDULE)
                 val hadPendingEdit = wallpaperRecovery.hasPending()
                 wallpaperRecovery.recover(
                     restore = { id, done -> WallpaperSnapshotBridge.restoreEdit(context, id, done) }
@@ -589,9 +569,7 @@ fun HyperModesApp() {
                                 // and gates the re-added mode behind the landing page.
                                 "bedtime" -> {
                                     prefs.edit().putBoolean(KEY_BEDTIME_DELETED, true).apply()
-                                    context.sendBroadcast(Intent(Protocol.ACTION_DISABLE_BEDTIME).apply {
-                                        setPackage(Protocol.TARGET_PACKAGE)
-                                    })
+                                    DeskClockState.sendCommand(context, Protocol.ACTION_DISABLE_BEDTIME)
                                 }
                             }
                             editingMode = null
@@ -858,14 +836,13 @@ fun HyperModesApp() {
 
 /** Push a full schedule (incl. repeat days) to the DeskClock hook. */
 private fun sendScheduleToDeskClock(context: Context, schedule: com.banana.hypermodes.data.ModeSchedule) {
-    context.sendBroadcast(Intent(Protocol.ACTION_APPLY_SCHEDULE).apply {
-        setPackage(Protocol.TARGET_PACKAGE)
+    DeskClockState.sendCommand(context, Protocol.ACTION_APPLY_SCHEDULE) {
         putExtra(Protocol.EXTRA_SLEEP_HOUR, schedule.startHour)
         putExtra(Protocol.EXTRA_SLEEP_MIN, schedule.startMinute)
         putExtra(Protocol.EXTRA_WAKE_HOUR, schedule.endHour)
         putExtra(Protocol.EXTRA_WAKE_MIN, schedule.endMinute)
         putExtra(Protocol.EXTRA_REPEAT_DAYS, schedule.repeatDays)
-    })
+    }
 }
 
 /** Navigation depth of a screen, used to pick the slide direction. */

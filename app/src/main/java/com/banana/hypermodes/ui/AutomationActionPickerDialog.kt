@@ -1,5 +1,7 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.automation.blockType
+import com.banana.hypermodes.ui.components.AutomationBlockIcon
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import androidx.compose.foundation.background
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -34,7 +37,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.automation.AutomationCatalog
 import com.banana.hypermodes.automation.localizedDescription
@@ -339,11 +341,11 @@ private fun ActionOptionCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 左侧彩色图标（无底色容器，直接放置）
-            Text(
-                text = action.icon,
-                fontSize = 30.sp,
-                modifier = Modifier.padding(end = 14.dp)
+            AutomationBlockIcon(
+                type = action.blockType(),
+                backgroundTint = action.iconColor,
+                modifier = Modifier.padding(end = 14.dp).size(38.dp),
+                iconSize = 23.dp
             )
 
             // 双行文字

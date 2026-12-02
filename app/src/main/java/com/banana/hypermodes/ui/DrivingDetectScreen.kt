@@ -1,6 +1,7 @@
 package com.banana.hypermodes.ui
 
 import com.banana.hypermodes.ui.components.GlassBackButton
+import com.banana.hypermodes.ui.components.ModeIcon
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
@@ -16,9 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.data.DRIVING_DETECT_BLUETOOTH
 import com.banana.hypermodes.data.DRIVING_DETECT_MOTION_BLUETOOTH
@@ -122,10 +121,9 @@ fun DrivingDetectScreen(
                             .padding(vertical = 40.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "🚗",
-                            fontSize = 96.sp,
-                            textAlign = TextAlign.Center
+                        ModeIcon(
+                            "🚗",
+                            modifier = Modifier.size(96.dp)
                         )
                     }
                 }

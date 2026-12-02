@@ -3,24 +3,34 @@ package com.banana.hypermodes.systemserver.geofence
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Process
 import android.util.Log
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.protocol.Protocol
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Receives geofence events from Polaris and forwards to LocationTriggerManager.
- * Verifies sender UID/package, exact active fence ID, and event type before forwarding.
+ * The manifest restricts callers. When the firmware withholds sender identity,
+ * the broadcast only prompts a fresh query to the vendor service.
  */
 class PolarisCallbackReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "PolarisCallbackReceiver"
+        private val refreshInFlight = AtomicBoolean()
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         val sentFromPackage = getSentFromPackage()
         val sentFromUid = getSentFromUid()
-        val packagesForUid = context.packageManager.getPackagesForUid(sentFromUid)
+        if (sentFromPackage == null && (sentFromUid < 0 || sentFromUid == Process.SYSTEM_UID)) {
+            val id = intent.getStringExtra(PolarisContract.EXTRA_FENCE_ID)
+            val event = intent.getIntExtra(PolarisContract.EXTRA_EVENT, -1)
+            if (PolarisContract.parseCallback(id, event) != null) refreshVendorStatus(context)
+            return
+        }
+        val packagesForUid = if (sentFromUid >= 0) context.packageManager.getPackagesForUid(sentFromUid) else null
 
         forwardValidated(context, intent, sentFromPackage, packagesForUid)
     }
@@ -75,9 +85,29 @@ class PolarisCallbackReceiver : BroadcastReceiver() {
             return
         }
 
-        HyperLog.i(TAG, "Forwarding validated geofence event: ${callback.fenceId}, event=${callback.event}")
+        forward(context, callback)
+    }
 
-        // Forward via internal broadcast to system_server
+    private fun refreshVendorStatus(context: Context) {
+        if (!refreshInFlight.compareAndSet(false, true)) return
+        val pending = goAsync()
+        val appContext = context.applicationContext ?: context
+        Thread({
+            try {
+                val statuses = PolarisProxyClient(appContext).readFenceStatuses()
+                HyperLog.i(TAG, "Read ${statuses.size} enrolled fence statuses from Polaris")
+                statuses.forEach { forward(appContext, it) }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Could not refresh Polaris statuses", e)
+            } finally {
+                refreshInFlight.set(false)
+                pending.finish()
+            }
+        }, "HyperModes-PolarisCallback").start()
+    }
+
+    private fun forward(context: Context, callback: PolarisCallback) {
+        HyperLog.i(TAG, "Forwarding validated geofence event: ${callback.fenceId}, event=${callback.event}")
         context.sendBroadcast(
             Intent(Protocol.ACTION_POLARIS_GEOFENCE_EVENT)
                 .setPackage(Protocol.FRAMEWORK_PACKAGE)

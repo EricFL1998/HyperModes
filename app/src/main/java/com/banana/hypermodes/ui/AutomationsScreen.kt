@@ -1,5 +1,11 @@
 package com.banana.hypermodes.ui
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import com.banana.hypermodes.ui.components.AutomationIcon
+import com.banana.hypermodes.ui.components.automationSymbolChoice
+import com.banana.hypermodes.ui.components.automationSymbolChoices
 import com.banana.hypermodes.ui.components.GlassOverflowButton
 import com.banana.hypermodes.ui.components.GlassOverflowMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
@@ -34,7 +40,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
@@ -65,7 +70,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.aspectRatio
 
 @Composable
@@ -686,11 +690,7 @@ private fun AutomationCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = automation.icon,
-                    style = MiuixTheme.textStyles.headline2,
-                    modifier = Modifier.clearAndSetSemantics { }
-                )
+                AutomationIcon(automation.icon, modifier = Modifier.size(32.dp))
                 Text(text = automation.name, style = MiuixTheme.textStyles.body1)
             }
             IconButton(onClick = onRun, modifier = Modifier.size(48.dp)) {
@@ -704,14 +704,6 @@ private fun AutomationCard(
     }
 }
 
-// Automation icon choices
-val AUTOMATION_ICON_CHOICES = listOf(
-    "🤖", "⚡", "🔄", "⏰", "📍", "🎯", "🔔", "🌙",
-    "☀️", "🏠", "🚗", "💼", "📱", "🎵", "🔊", "💡",
-    "📶", "🔵", "🔕", "🔋", "⚙️", "🎮", "📖", "🛠️",
-    "🎯", "🎪", "🎨", "🧪", "🔬", "🎬"
-)
-
 @Composable
 fun CreateAutomationDialog(
     show: Boolean,
@@ -724,7 +716,7 @@ fun CreateAutomationDialog(
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     
     val nameState = remember(show, initialName) { TextFieldState(initialName.orEmpty()) }
-    var icon by remember(show) { mutableStateOf(initialIcon) }
+    var icon by remember(show, initialIcon) { mutableStateOf(initialIcon) }
 
     GlassBottomSheet(
         backdrop = LocalPageBackdrop.current,
@@ -759,7 +751,7 @@ fun CreateAutomationDialog(
                                 .background(MiuixTheme.colorScheme.secondaryContainer),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(text = icon, fontSize = 44.sp)
+                            AutomationIcon(icon, modifier = Modifier.size(46.dp))
                         }
                     }
                 }
@@ -787,36 +779,43 @@ fun CreateAutomationDialog(
                 }
                 
                 item {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp)
-                    ) {
-                        AUTOMATION_ICON_CHOICES.chunked(5).forEach { rowChoices ->
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                rowChoices.forEach { choice ->
-                                    val selected = icon == choice
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(6.dp)
-                                            .aspectRatio(1f)
-                                            .clip(RoundedCornerShape(24.dp))
-                                            .background(
-                                                if (selected) MiuixTheme.colorScheme.primary
-                                                else MiuixTheme.colorScheme.secondaryContainer
+                    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 5.dp)) {
+                        val columns = (maxWidth / 56.dp).toInt().coerceIn(1, 5)
+                        val selectedChoice = automationSymbolChoice(icon)
+                        Column(Modifier.selectableGroup()) {
+                            automationSymbolChoices.chunked(columns).forEach { rowChoices ->
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    rowChoices.forEach { choice ->
+                                        val selected = selectedChoice == choice
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(4.dp)
+                                                .aspectRatio(1f)
+                                                .clip(RoundedCornerShape(24.dp))
+                                                .background(
+                                                    if (selected) MiuixTheme.colorScheme.primary
+                                                    else MiuixTheme.colorScheme.secondaryContainer
+                                                )
+                                                .selectable(selected = selected, role = Role.RadioButton) {
+                                                    icon = choice.storedValue
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            AutomationIcon(
+                                                choice.storedValue,
+                                                modifier = Modifier.size(26.dp),
+                                                contentDescription = stringResource(choice.label),
+                                                tint = if (selected) MiuixTheme.colorScheme.onPrimary
+                                                else MiuixTheme.colorScheme.onSurface
                                             )
-                                            .clickable { icon = choice },
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = choice,
-                                            fontSize = 28.sp,
-                                            color = if (selected) MiuixTheme.colorScheme.onPrimary
-                                            else MiuixTheme.colorScheme.onSurface
-                                        )
+                                        }
+                                    }
+                                    repeat(columns - rowChoices.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
                         }
                     }
                 }

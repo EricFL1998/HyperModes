@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.AutomationIcon
 import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
@@ -276,7 +277,15 @@ class AiKeyActionPickerActivity : ComponentActivity() {
                                 PickerRow(
                                     title = app.label,
                                     subtitle = app.packageName,
-                                    leadingIcon = app.icon,
+                                    leadingIcon = {
+                                        app.icon?.let { bitmap ->
+                                            Image(
+                                                bitmap = bitmap,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(32.dp).padding(end = 10.dp)
+                                            )
+                                        }
+                                    },
                                     selected = selectedTarget == id,
                                     onClick = { onPick(KIND_APP, app.packageName, app.label) }
                                 )
@@ -321,9 +330,14 @@ class AiKeyActionPickerActivity : ComponentActivity() {
                             items(automations, key = { it.id }) { automation ->
                                 val id = "$KIND_AUTOMATION:${automation.id}"
                                 PickerRow(
-                                    title = "${automation.icon} ${automation.name}",
+                                    title = automation.name,
                                     subtitle = automation.description,
-                                    leadingIcon = null,
+                                    leadingIcon = {
+                                        AutomationIcon(
+                                            automation.icon,
+                                            modifier = Modifier.padding(end = 10.dp).size(24.dp)
+                                        )
+                                    },
                                     selected = selectedTarget == id,
                                     onClick = {
                                         onPick(KIND_AUTOMATION, automation.id, automation.name)
@@ -361,7 +375,7 @@ class AiKeyActionPickerActivity : ComponentActivity() {
     private fun PickerRow(
         title: String,
         subtitle: String,
-        leadingIcon: androidx.compose.ui.graphics.ImageBitmap?,
+        leadingIcon: @Composable () -> Unit,
         selected: Boolean,
         onClick: () -> Unit
     ) {
@@ -382,13 +396,7 @@ class AiKeyActionPickerActivity : ComponentActivity() {
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (leadingIcon != null) {
-                        Image(
-                            bitmap = leadingIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(32.dp).padding(end = 10.dp)
-                        )
-                    }
+                    leadingIcon()
                     Column {
                         Text(text = title, style = MiuixTheme.textStyles.body1)
                         Text(

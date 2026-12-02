@@ -115,7 +115,8 @@
         <!-- Polaris geofence callback receiver -->
         <receiver
             android:name=".systemserver.geofence.PolarisCallbackReceiver"
-            android:exported="true" />
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS" />
 
         <!-- Polaris proxy ContentProvider - allows system_server to manage Polaris in app process -->
         <provider

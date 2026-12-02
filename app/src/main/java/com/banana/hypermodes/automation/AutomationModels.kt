@@ -220,13 +220,16 @@ data class AutomationBlock(
     val elseChildren: List<AutomationBlock> = emptyList() // 用于 IF 的 ELSE 分支
 )
 
+internal fun AutomationAction.blockType(): BlockType =
+    if (intentPackage != null && intentTrigger) BlockType.TriggerIntent
+    else if (intentPackage != null) BlockType.SendIntent
+    else BlockType.fromId(id) ?: BlockType.Unsupported(id)
+
 /**
  * 将选择操作弹窗中的 [AutomationAction] 转换为带默认参数的 [AutomationBlock]。
  */
 fun AutomationAction.toAutomationBlock(): AutomationBlock {
-    val type = if (intentPackage != null && intentTrigger) BlockType.TriggerIntent
-    else if (intentPackage != null) BlockType.SendIntent
-    else BlockType.fromId(id) ?: BlockType.Unsupported(id)
+    val type = blockType()
     return AutomationBlock(
         id = UUID.randomUUID().toString(),
         type = type,

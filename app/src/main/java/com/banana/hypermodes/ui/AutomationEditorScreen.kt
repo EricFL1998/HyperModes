@@ -5,6 +5,17 @@ import com.banana.hypermodes.ui.components.GlassOverflowMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import com.banana.hypermodes.ui.components.ModeIcon
+import com.banana.hypermodes.ui.components.AutomationBlockIcon
+import com.banana.hypermodes.ui.components.automationBlockSymbol
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -657,7 +668,7 @@ fun AutomationEditorScreen(
 
 /**
  * WiFi 触发的一行句子式编辑器：
- * 当 [📶] [WiFi 名称胶囊] [条件胶囊] 时
+ * 当 [图标] [WiFi 名称胶囊] [条件胶囊] 时
  * - WiFi 名称胶囊点击 → 打开 WiFi 选择器
  * - 条件胶囊点击 → 弹出条件菜单（已加入 / 已断开连接 / 已加入或断开连接）
  */
@@ -690,18 +701,11 @@ private fun WifiTriggerEditor(
     ) {
         TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         // WiFi 图标
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF0A84FF).copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "📶",
-                fontSize = 13.sp
-            )
-        }
+        AutomationBlockIcon(
+            type = block.type,
+            backgroundTint = block.iconColor,
+            modifier = Modifier.size(24.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
 
         // WiFi 名称胶囊（点击弹选择器）
@@ -792,7 +796,7 @@ private fun WifiTriggerEditor(
 
 /**
  * 意图触发的一行句子式编辑器：
- * 当 [🔔] [意图名] 时
+ * 当 [图标] [意图名] 时
  * 意图名来自下方 {} 中绑定的意图块（拖入后回填参数）；未绑定时提示拖入。
  */
 @Composable
@@ -804,7 +808,10 @@ private fun IntentTriggerEditor(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val density = LocalDensity.current.density
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val sendIcon = rememberSymbolPainter(automationBlockSymbol(BlockType.SendIntent))
+    val receiveIcon = rememberSymbolPainter(automationBlockSymbol(BlockType.TriggerIntent))
     val cardBackground = MiuixTheme.colorScheme.background
     val cardText = MiuixTheme.colorScheme.onSurface
     val packageName = block.stringParam("packageName")
@@ -862,10 +869,12 @@ private fun IntentTriggerEditor(
                                 }
                                 val shadow = BlockDragShadowBuilder(
                                     label = dragDisplayText,
+                                    icon = sendIcon,
+                                    layoutDirection = layoutDirection,
                                     density = density,
                                     widthPx = dragController?.blockBounds
                                         ?.get(block.id)?.width?.toInt()
-                                        ?: (280 * density).toInt(),
+                                        ?: (280 * density.density).toInt(),
                                     backgroundColor = cardBackground.toArgb(),
                                     textColor = cardText.toArgb()
                                 )
@@ -886,10 +895,12 @@ private fun IntentTriggerEditor(
                             }
                             val shadow = BlockDragShadowBuilder(
                                 label = shadowLabel,
+                                icon = receiveIcon,
+                                layoutDirection = layoutDirection,
                                 density = density,
                                 widthPx = dragController?.blockBounds
                                     ?.get(block.id)?.width?.toInt()
-                                    ?: (280 * density).toInt(),
+                                    ?: (280 * density.density).toInt(),
                                 backgroundColor = cardBackground.toArgb(),
                                 textColor = cardText.toArgb()
                             )
@@ -910,18 +921,11 @@ private fun IntentTriggerEditor(
     ) {
         TriggerWord(R.string.editor_intent_when_prefix, Modifier.padding(end = 6.dp))
         // 意图图标
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF5856D6).copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "📨",
-                fontSize = 13.sp
-            )
-        }
+        AutomationBlockIcon(
+            type = block.type,
+            backgroundTint = block.iconColor,
+            modifier = Modifier.size(24.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
         // 意图名胶囊（空槽位提示拖入）
         Box(
@@ -947,14 +951,17 @@ private fun IntentTriggerEditor(
 
 private class BlockDragShadowBuilder(
     private val label: String,
-    private val density: Float,
+    private val icon: Painter,
+    private val layoutDirection: LayoutDirection,
+    private val density: Density,
     private val widthPx: Int,
     private val backgroundColor: Int,
     private val textColor: Int
 ) : android.view.View.DragShadowBuilder() {
 
+    private val scale = density.density
     private val shadowWidth = widthPx
-    private val shadowHeight = (48 * density).toInt()
+    private val shadowHeight = (48 * scale).toInt()
 
     override fun onProvideShadowMetrics(
         outShadowSize: android.graphics.Point,
@@ -972,24 +979,23 @@ private class BlockDragShadowBuilder(
         paint.color = backgroundColor
         canvas.drawRoundRect(
             0f, 0f, shadowWidth.toFloat(), shadowHeight.toFloat(),
-            20 * density, 20 * density,
+            20 * scale, 20 * scale,
             paint
         )
-        // 意图图标
+        val iconSize = 18 * scale
+        canvas.save()
+        canvas.translate(16 * scale, (shadowHeight - iconSize) / 2f)
+        CanvasDrawScope().draw(density, layoutDirection, Canvas(canvas), Size(iconSize, iconSize)) {
+            with(icon) { draw(size, colorFilter = ColorFilter.tint(Color(textColor))) }
+        }
+        canvas.restore()
+
         paint.color = textColor
-        paint.textSize = 18 * density
-        canvas.drawText(
-            "📨",
-            16 * density,
-            shadowHeight / 2f + 6 * density,
-            paint
-        )
-        // 文字（app · intent）
-        paint.textSize = 15 * density
+        paint.textSize = 15 * scale
         canvas.drawText(
             label,
-            44 * density,
-            shadowHeight / 2f + 5 * density,
+            44 * scale,
+            shadowHeight / 2f + 5 * scale,
             paint
         )
     }
@@ -1012,7 +1018,7 @@ private fun TriggerWord(@StringRes resId: Int, modifier: Modifier = Modifier) {
 
 /**
  * 发送意图的一行句子式编辑器：
- * 📨 [意图名]
+ * 图标 [意图名]
  * 只显示意图名称，保持一行简洁。
  */
 @Composable
@@ -1035,18 +1041,11 @@ private fun SendIntentEditor(
         verticalAlignment = Alignment.CenterVertically
     ) {
         // 意图图标
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF5856D6).copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "📨",
-                fontSize = 13.sp
-            )
-        }
+        AutomationBlockIcon(
+            type = block.type,
+            backgroundTint = block.iconColor,
+            modifier = Modifier.size(24.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
         // 【app 名称】【意图名称】
         Text(
@@ -1061,7 +1060,7 @@ private fun SendIntentEditor(
 
 /**
  * 蓝牙触发的一行句子式编辑器：
- * 当 [🔵] [设备胶囊] [条件胶囊] 时
+ * 当 [图标] [设备胶囊] [条件胶囊] 时
  * - 设备胶囊点击 → 打开蓝牙设备选择器
  * - 条件胶囊点击 → 弹出条件菜单（已连接 / 已断开连接 / 已连接或断开连接）
  */
@@ -1097,18 +1096,11 @@ private fun BluetoothTriggerEditor(
     ) {
         TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         // 蓝牙图标
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF0A84FF).copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "🔵",
-                fontSize = 13.sp
-            )
-        }
+        AutomationBlockIcon(
+            type = block.type,
+            backgroundTint = block.iconColor,
+            modifier = Modifier.size(24.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
 
         // 设备胶囊（点击弹选择器）
@@ -1235,18 +1227,11 @@ private fun StateChipEditor(
         if (showWhenSuffix) {
             TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
             // 状态图标
-            Box(
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(block.iconColor.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = block.icon,
-                    fontSize = 13.sp
-                )
-            }
+            AutomationBlockIcon(
+                type = block.type,
+                backgroundTint = block.iconColor,
+                modifier = Modifier.size(24.dp)
+            )
             Spacer(modifier = Modifier.width(6.dp))
         }
 
@@ -1331,7 +1316,7 @@ private fun StateChipEditor(
 
 /**
  * 电量判断的一行句子式编辑器：
- * [🔋] [高于/低于] [80% 滚动数字选择器] 时
+ * [图标] [高于/低于] [80% 滚动数字选择器] 时
  * 运算符点击弹菜单，百分比点击弹滚动选择器，一行搞定。
  */
 @Composable
@@ -1365,18 +1350,11 @@ private fun BatteryLevelEditor(
             TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         }
         // 状态图标
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(block.iconColor.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = block.icon,
-                fontSize = 13.sp
-            )
-        }
+        AutomationBlockIcon(
+            type = block.type,
+            backgroundTint = block.iconColor,
+            modifier = Modifier.size(24.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
 
         // 运算符胶囊（点击弹菜单）
@@ -1553,18 +1531,11 @@ private fun SentenceChipEditor(
             TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         }
         // 状态图标
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(block.iconColor.copy(alpha = 0.15f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = block.icon,
-                fontSize = 13.sp
-            )
-        }
+        AutomationBlockIcon(
+            type = block.type,
+            backgroundTint = block.iconColor,
+            modifier = Modifier.size(24.dp)
+        )
         Spacer(modifier = Modifier.width(6.dp))
 
         // 主参数胶囊
@@ -2392,14 +2363,14 @@ private fun BlockCard(
                             onUpdate = onUpdate
                         )
                     } else if (block.type is BlockType.TriggerWifi) {
-                        // WiFi 触发：一行句子式编辑器（当 [📶] [WiFi名称] [条件] 时）
+                        // WiFi 触发：一行句子式编辑器（当 [图标] [WiFi名称] [条件] 时）
                         WifiTriggerEditor(
                             block = block,
                             onUpdate = onUpdate,
                             onPickWifi = { param -> onPickWifi(param) }
                         )
                     } else if (block.type is BlockType.TriggerBluetooth) {
-                        // 蓝牙触发：一行句子式编辑器（当 [🔵] [设备] [条件] 时）
+                        // 蓝牙触发：一行句子式编辑器（当 [图标] [设备] [条件] 时）
                         BluetoothTriggerEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2408,7 +2379,7 @@ private fun BlockCard(
                     } else if (block.type is BlockType.TriggerBattery ||
                         block.type is BlockType.CheckBatteryLevel
                     ) {
-                        // 电量判断：一行句子式编辑器（[🔋] [高于/低于] [80% 滚动选择器] 时）
+                        // 电量判断：一行句子式编辑器（[图标] [高于/低于] [80% 滚动选择器] 时）
                         BatteryLevelEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2466,7 +2437,7 @@ private fun BlockCard(
                     } else if (block.type is BlockType.TriggerNetwork ||
                         block.type is BlockType.CheckNetworkType
                     ) {
-                        // 网络判断：一行句子式编辑器（[🌐] [WiFi/移动数据/无网络] 时）
+                        // 网络判断：一行句子式编辑器（[图标] [WiFi/移动数据/无网络] 时）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2476,7 +2447,7 @@ private fun BlockCard(
                     } else if (block.type is BlockType.TriggerDayOfWeek ||
                         block.type is BlockType.CheckDayOfWeek
                     ) {
-                        // 星期判断：一行句子式编辑器（[📅] [周一至周五/周末/每天] 时）
+                        // 星期判断：一行句子式编辑器（[图标] [周一至周五/周末/每天] 时）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2484,7 +2455,7 @@ private fun BlockCard(
                             showWhenSuffix = block.type is BlockType.TriggerDayOfWeek
                         )
                     } else if (block.type is BlockType.TriggerIntent) {
-                        // 意图触发：当 [📨] [意图名] 时（空槽位提示拖入意图）
+                        // 意图触发：当 [图标] [意图名] 时（空槽位提示拖入意图）
                         IntentTriggerEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2500,7 +2471,7 @@ private fun BlockCard(
                     } else if (block.type is BlockType.TriggerApp ||
                         block.type is BlockType.CheckAppForeground
                     ) {
-                        // 应用判断：一行句子式编辑器（[📱] [选择应用] 时）
+                        // 应用判断：一行句子式编辑器（[图标] [选择应用] 时）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2509,14 +2480,14 @@ private fun BlockCard(
                             showWhenSuffix = block.type is BlockType.TriggerApp
                         )
                     } else if (block.type is BlockType.SetDnd) {
-                        // 勿扰：一行句子式编辑器（[🔕] [勿扰级别]）
+                        // 勿扰：一行句子式编辑器（[图标] [勿扰级别]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("level")
                         )
                     } else if (block.type is BlockType.AdjustVolume) {
-                        // 音量：一行主参数（[🔊] [音量]），音量类型折叠在展开区
+                        // 音量：一行主参数（[图标] [音量]），音量类型折叠在展开区
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2524,35 +2495,35 @@ private fun BlockCard(
                             advancedKeys = listOf("stream")
                         )
                     } else if (block.type is BlockType.AdjustBrightness) {
-                        // 亮度：一行句子式编辑器（[💡] [亮度]）
+                        // 亮度：一行句子式编辑器（[图标] [亮度]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("level")
                         )
                     } else if (block.type is BlockType.SetRefreshRate) {
-                        // 刷新率：一行句子式编辑器（[🖥] [刷新率]）
+                        // 刷新率：一行句子式编辑器（[图标] [刷新率]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("rate")
                         )
                     } else if (block.type is BlockType.SetPerformanceMode) {
-                        // 性能模式：一行句子式编辑器（[⚡] [性能模式]）
+                        // 性能模式：一行句子式编辑器（[图标] [性能模式]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("mode")
                         )
                     } else if (block.type is BlockType.SetPreferredSim) {
-                        // 数据卡：一行句子式编辑器（[📶] [SIM 1/SIM 2]）
+                        // 数据卡：一行句子式编辑器（[图标] [SIM 1/SIM 2]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("slot")
                         )
                     } else if (block.type is BlockType.SetMode) {
-                        // 模式：一行句子式编辑器（[🎯] [选择模式] [开启/关闭]）
+                        // 模式：一行句子式编辑器（[图标] [选择模式] [开启/关闭]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2562,7 +2533,7 @@ private fun BlockCard(
                         block.type is BlockType.SuspendApps ||
                         block.type is BlockType.UnsuspendApps
                     ) {
-                        // 应用操作：一行句子式编辑器（[📱] [选择应用]）
+                        // 应用操作：一行句子式编辑器（[图标] [选择应用]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2571,28 +2542,28 @@ private fun BlockCard(
                         )
                     } else if (block.type is BlockType.RepeatCount
                     ) {
-                        // 重复：一行句子式编辑器（[🔁] [重复次数]）
+                        // 重复：一行句子式编辑器（[图标] [重复次数]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("count")
                         )
                     } else if (block.type is BlockType.Wait) {
-                        // 等待：一行句子式编辑器（[⏳] [秒数]）
+                        // 等待：一行句子式编辑器（[图标] [秒数]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("seconds")
                         )
                     } else if (block.type is BlockType.CheckTimeRange) {
-                        // 时间范围：一行句子式编辑器（[🕐] [开始] [结束]）
+                        // 时间范围：一行句子式编辑器（[图标] [开始] [结束]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
                             mainKeys = listOf("start", "end")
                         )
                     } else if (block.type is BlockType.CheckVolumeLevel) {
-                        // 音量判断：一行主参数（[🔊] [比较] [音量]），音量类型折叠在展开区
+                        // 音量判断：一行主参数（[图标] [比较] [音量]），音量类型折叠在展开区
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -2600,7 +2571,7 @@ private fun BlockCard(
                             advancedKeys = listOf("stream")
                         )
                     } else if (block.type is BlockType.CheckBrightnessLevel) {
-                        // 亮度判断：一行句子式编辑器（[💡] [比较] [亮度]）
+                        // 亮度判断：一行句子式编辑器（[图标] [比较] [亮度]）
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
@@ -3286,18 +3257,12 @@ private fun TimeTriggerEditor(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xFFFF9500)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "🕐",
-                    fontSize = 18.sp
-                )
-            }
+            AutomationBlockIcon(
+                type = block.type,
+                backgroundTint = block.iconColor,
+                modifier = Modifier.size(36.dp),
+                iconSize = 23.dp
+            )
             Spacer(modifier = Modifier.width(10.dp))
             TimeChip(
                 label = stringResource(R.string.start),

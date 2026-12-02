@@ -1,13 +1,54 @@
 package com.banana.hypermodes.ui
 
+import android.app.Activity
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.os.Bundle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.banana.hypermodes.data.ModeSchedule
+import com.banana.hypermodes.protocol.Protocol
 
 /** Shared state of the schedule as reported by the DeskClock hook. */
 object DeskClockState {
+    internal fun sendCommand(context: Context, action: String, configure: Intent.() -> Unit = {}) {
+        val request = Intent(action).apply {
+            setPackage(Protocol.TARGET_PACKAGE)
+            configure()
+        }
+        val reply = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (resultCode == Activity.RESULT_OK) {
+                    getResultExtras(false)?.let { applyResult(context, it) }
+                }
+            }
+        }
+        context.sendOrderedBroadcast(request, null, reply, null, Activity.RESULT_CANCELED, null, null)
+    }
+
+    /** The private command completion and verified Clock broadcasts share the same payload. */
+    internal fun applyResult(context: Context, result: Bundle) {
+        val sleepHour = result.getInt(Protocol.EXTRA_SLEEP_HOUR, -1)
+        val sleepMin = result.getInt(Protocol.EXTRA_SLEEP_MIN, -1)
+        val wakeHour = result.getInt(Protocol.EXTRA_WAKE_HOUR, -1)
+        val wakeMin = result.getInt(Protocol.EXTRA_WAKE_MIN, -1)
+        if (sleepHour in 0..23 && sleepMin in 0..59 && wakeHour in 0..23 && wakeMin in 0..59) {
+            update(
+                sleepHour, sleepMin, wakeHour, wakeMin,
+                result.getBoolean(Protocol.EXTRA_WAKE_ENABLED),
+                result.getInt(Protocol.EXTRA_REPEAT_DAYS, Protocol.EVERY_DAY),
+                result.getBoolean(Protocol.EXTRA_BEDTIME_CONFIGURED),
+                result.getInt(Protocol.EXTRA_REMINDER_MINUTES, reminderMinutes)
+            )
+            persist(context)
+        }
+        if (result.containsKey(Protocol.EXTRA_IN_SLEEP_MODE)) {
+            updateBedtimeActive(context, result.getBoolean(Protocol.EXTRA_IN_SLEEP_MODE))
+        }
+    }
+
     /** Last schedule read from DeskClock, or null if never queried / module dead. */
     var schedule by mutableStateOf<ModeSchedule?>(null)
         private set
@@ -60,13 +101,13 @@ object DeskClockState {
             .apply()
     }
 
-    fun update(
+    private fun update(
         sleepHour: Int, sleepMin: Int,
         wakeHour: Int, wakeMin: Int,
         wakeEnabled: Boolean,
         repeatDays: Int,
         configured: Boolean,
-        reminderMinutes: Int = this.reminderMinutes
+        reminderMinutes: Int
     ) {
         schedule = ModeSchedule(
             enabled = wakeEnabled,
@@ -82,7 +123,7 @@ object DeskClockState {
     }
 
     /** Persist the current schedule so the next cold start shows it instantly. */
-    fun persist(context: Context) {
+    private fun persist(context: Context) {
         val s = schedule ?: return
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putInt(KEY_SLEEP_HOUR, s.startHour)

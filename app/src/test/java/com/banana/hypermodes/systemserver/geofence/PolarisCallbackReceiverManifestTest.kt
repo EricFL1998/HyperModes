@@ -1,7 +1,6 @@
 package com.banana.hypermodes.systemserver.geofence
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,7 +13,7 @@ import org.robolectric.annotation.Config
 class PolarisCallbackReceiverManifestTest {
 
     @Test
-    fun `PolarisCallbackReceiver is exported with no permission and no intent filter`() {
+    fun `PolarisCallbackReceiver requires the platform permission used by Polaris`() {
         val appContext = RuntimeEnvironment.getApplication()
         val packageInfo = appContext.packageManager.getPackageInfo(
             appContext.packageName,
@@ -34,15 +33,9 @@ class PolarisCallbackReceiverManifestTest {
             receiver!!.exported
         )
 
-        // Must NOT have a permission (Polaris doesn't hold our signature permission)
-        assertNull(
-            "PolarisCallbackReceiver must have no android:permission attribute",
+        assertEquals(
+            "android.permission.INTERACT_ACROSS_USERS",
             receiver.permission
         )
-
-        // Must NOT have intent filters (Polaris sends explicit component broadcasts)
-        // Note: Robolectric doesn't expose intent filters on ReceiverInfo easily,
-        // but the requirement is that there should be no <intent-filter> block in the manifest
-        // This is verified by the fact that it's exported but permissionless
     }
 }

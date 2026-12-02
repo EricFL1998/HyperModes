@@ -46,6 +46,7 @@ import com.banana.hypermodes.bridge.ModeControlBridge
 import com.banana.hypermodes.data.WallpaperSnapshotBridge
 import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.ui.components.TimePickerDialog
+import com.banana.hypermodes.ui.components.ModeIcon
 import com.banana.hypermodes.ui.components.TriggerSelectionDialog
 import com.banana.hypermodes.ui.components.TriggerTypeSelectionDialog
 import com.banana.hypermodes.ui.components.CompoundTriggerEditDialog
@@ -179,7 +180,7 @@ fun TriggerRowCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = icon, fontSize = 20.sp)
+            ModeIcon(icon, modifier = Modifier.size(20.dp))
             Spacer(modifier = Modifier.width(16.dp))
             Text(
                 text = label,
@@ -450,10 +451,7 @@ fun ScheduleCard(
     var showTurnOffDialog by remember { mutableStateOf(false) }
 
     fun sendToDeskClock(action: String, configure: android.content.Intent.() -> Unit = {}) {
-        context.sendBroadcast(android.content.Intent(action).apply {
-            setPackage(Protocol.TARGET_PACKAGE)
-            configure()
-        })
+        DeskClockState.sendCommand(context, action, configure)
     }
 
     Card(

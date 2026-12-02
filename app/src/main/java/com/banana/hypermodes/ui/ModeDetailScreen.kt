@@ -439,9 +439,7 @@ internal fun ModeDetailScreen(
     // and keep the UI in sync with whatever the Clock actually stores.
     if (mode.id == "bedtime") {
         LaunchedEffect(Unit) {
-            context.sendBroadcast(android.content.Intent(Protocol.ACTION_QUERY_SCHEDULE).apply {
-                setPackage(Protocol.TARGET_PACKAGE)
-            })
+            DeskClockState.sendCommand(context, Protocol.ACTION_QUERY_SCHEDULE)
         }
         val liveSchedule = DeskClockState.schedule
         LaunchedEffect(liveSchedule) {
@@ -1142,10 +1140,9 @@ internal fun ModeDetailScreen(
             current = DeskClockState.reminderMinutes,
             onDismiss = { showReminderDialog = false },
             onSelect = { minutes ->
-                context.sendBroadcast(android.content.Intent(Protocol.ACTION_SET_SLEEP_REMINDER).apply {
-                    setPackage(Protocol.TARGET_PACKAGE)
+                DeskClockState.sendCommand(context, Protocol.ACTION_SET_SLEEP_REMINDER) {
                     putExtra(Protocol.EXTRA_REMINDER_MINUTES, minutes)
-                })
+                }
                 showReminderDialog = false
             }
         )

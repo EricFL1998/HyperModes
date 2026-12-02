@@ -1,8 +1,11 @@
 package com.banana.hypermodes.proxy
 
+import android.os.Bundle
 import android.os.Process
+import com.banana.hypermodes.systemserver.geofence.PolarisContract
 import org.junit.After
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -38,5 +41,23 @@ class PolarisProxyProviderTest {
 
         assertTrue(result.getBoolean(PolarisProxyContract.RESULT_SUCCESS))
         assertFalse(result.getBoolean(PolarisProxyContract.RESULT_IS_CONNECTED))
+    }
+
+    @Test
+    fun `firmware map provides only definite status for enrolled fences`() {
+        val vendorResult = Bundle().apply {
+            putSerializable("mapStatus", hashMapOf(
+                "inside" to PolarisContract.STATUS_IN,
+                "outside" to PolarisContract.STATUS_OUT,
+                "unknown" to PolarisContract.STATUS_UNKNOWN,
+                "not-enrolled" to PolarisContract.STATUS_IN
+            ))
+        }
+
+        val result = readPolarisFenceStatuses(vendorResult, setOf("inside", "outside", "unknown"))
+
+        assertEquals(setOf("inside", "outside"), result.keySet())
+        assertEquals(PolarisContract.STATUS_IN, result.getInt("inside"))
+        assertEquals(PolarisContract.STATUS_OUT, result.getInt("outside"))
     }
 }

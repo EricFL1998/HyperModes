@@ -339,14 +339,7 @@ class PolarisProxyProvider : ContentProvider() {
         if (!refreshConnectionLocked()) return errorBundle("Polaris not connected")
         val service = geofenceService ?: return errorBundle("Geofence service is null")
         return try {
-            val vendorStatuses = service.allGeofenceStatus
-            val statuses = Bundle()
-            for (id in liveById.keys) {
-                val status = vendorStatuses?.getInt(id, PolarisContract.STATUS_UNKNOWN)
-                if (status == PolarisContract.STATUS_IN || status == PolarisContract.STATUS_OUT) {
-                    statuses.putInt(id, status)
-                }
-            }
+            val statuses = readPolarisFenceStatuses(service.allGeofenceStatus, liveById.keys)
             Bundle().apply {
                 putBoolean(PolarisProxyContract.RESULT_SUCCESS, true)
                 putBundle(PolarisProxyContract.RESULT_FENCE_STATUSES, statuses)
@@ -395,4 +388,17 @@ class PolarisProxyProvider : ContentProvider() {
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?,
                        selectionArgs: Array<out String>?): Int = 0
+}
+
+/** OS4 Polaris stores its integer states in a Serializable map named mapStatus. */
+internal fun readPolarisFenceStatuses(vendorStatuses: Bundle?, enrolledIds: Set<String>): Bundle {
+    val result = Bundle()
+    val statusMap = vendorStatuses?.getSerializable("mapStatus", HashMap::class.java)
+    for (id in enrolledIds) {
+        val status = if (statusMap != null) statusMap[id] as? Int else vendorStatuses?.getInt(id)
+        if (status == PolarisContract.STATUS_IN || status == PolarisContract.STATUS_OUT) {
+            result.putInt(id, status)
+        }
+    }
+    return result
 }

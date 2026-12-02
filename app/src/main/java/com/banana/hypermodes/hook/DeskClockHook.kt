@@ -1,11 +1,13 @@
 package com.banana.hypermodes.hook
 
 import android.app.Application
+import android.app.Activity
 import android.app.BroadcastOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import com.banana.hypermodes.protocol.PackageLifecyclePolicy
@@ -702,11 +704,19 @@ class DeskClockHook(private val module: XposedModule) {
                 // falling back to the powerkeeper sleep state — the two can
                 // disagree right after a manual start (zen only), and the UI
                 // must track the flag that enter/exitZenMode actually set.
-                sendResult(
-                    app, results,
+                val result = scheduleResult(
+                    results,
                     readInZenMode(app, classLoader, controller.querySleepModeState()),
                     controller.querySchedule(), controller.querySleepReminder()
                 )
+                if (isOrderedBroadcast) {
+                    setResult(Activity.RESULT_OK, null, result)
+                } else {
+                    sendIdentifiedBroadcast(app, Intent(Protocol.ACTION_RESULT).apply {
+                        setPackage(Protocol.MODULE_PACKAGE)
+                        putExtras(result)
+                    })
+                }
             }
         }
 
@@ -798,24 +808,23 @@ class DeskClockHook(private val module: XposedModule) {
         rule.conditionId != null
     }
 
-    private fun sendResult(
-        context: Context, results: List<StepResult>, inSleepMode: Boolean,
-        schedule: ScheduleInfo, reminderMinutes: Int
-    ) {
-        sendIdentifiedBroadcast(context, Intent(Protocol.ACTION_RESULT).apply {
-            setPackage(Protocol.MODULE_PACKAGE)
-            putExtra(Protocol.EXTRA_STEPS, results.map { it.format() }.toTypedArray())
-            putExtra(Protocol.EXTRA_IN_SLEEP_MODE, inSleepMode)
-            putExtra(Protocol.EXTRA_SLEEP_HOUR, schedule.sleepHour)
-            putExtra(Protocol.EXTRA_SLEEP_MIN, schedule.sleepMin)
-            putExtra(Protocol.EXTRA_WAKE_HOUR, schedule.wakeHour)
-            putExtra(Protocol.EXTRA_WAKE_MIN, schedule.wakeMin)
-            putExtra(Protocol.EXTRA_WAKE_ENABLED, schedule.wakeEnabled)
-            putExtra(Protocol.EXTRA_REPEAT_DAYS, schedule.repeatDays)
-            putExtra(Protocol.EXTRA_BEDTIME_CONFIGURED, schedule.bedtimeConfigured)
-            putExtra(Protocol.EXTRA_REMINDER_MINUTES, reminderMinutes)
-            putExtra(Protocol.EXTRA_IS_SKIPPED, schedule.isSkipped)
-        })
+    private fun scheduleResult(
+        results: List<StepResult>, inSleepMode: Boolean,
+        schedule: ScheduleInfo?, reminderMinutes: Int?
+    ) = Bundle().apply {
+        putStringArray(Protocol.EXTRA_STEPS, results.map { it.format() }.toTypedArray())
+        putBoolean(Protocol.EXTRA_IN_SLEEP_MODE, inSleepMode)
+        if (reminderMinutes != null) putInt(Protocol.EXTRA_REMINDER_MINUTES, reminderMinutes)
+        if (schedule != null) {
+            putInt(Protocol.EXTRA_SLEEP_HOUR, schedule.sleepHour)
+            putInt(Protocol.EXTRA_SLEEP_MIN, schedule.sleepMin)
+            putInt(Protocol.EXTRA_WAKE_HOUR, schedule.wakeHour)
+            putInt(Protocol.EXTRA_WAKE_MIN, schedule.wakeMin)
+            putBoolean(Protocol.EXTRA_WAKE_ENABLED, schedule.wakeEnabled)
+            putInt(Protocol.EXTRA_REPEAT_DAYS, schedule.repeatDays)
+            putBoolean(Protocol.EXTRA_BEDTIME_CONFIGURED, schedule.bedtimeConfigured)
+            putBoolean(Protocol.EXTRA_IS_SKIPPED, schedule.isSkipped)
+        }
     }
 
     private fun sendIdentifiedBroadcast(context: Context, intent: Intent) {

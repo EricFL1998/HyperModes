@@ -1,25 +1,23 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.automation.blockType
+import com.banana.hypermodes.ui.components.AutomationBlockIcon
 import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.automation.AutomationCatalog
 import com.banana.hypermodes.automation.localizedDescription
@@ -149,19 +147,12 @@ private fun AutomationActionCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 图标背景
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(action.iconColor.copy(alpha = 0.2f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = action.icon,
-                    fontSize = 24.sp
-                )
-            }
+            AutomationBlockIcon(
+                type = action.blockType(),
+                backgroundTint = action.iconColor,
+                modifier = Modifier.size(44.dp),
+                iconSize = 24.dp
+            )
 
             Spacer(modifier = Modifier.width(16.dp))
 
