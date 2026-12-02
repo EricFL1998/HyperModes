@@ -1,5 +1,9 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -18,8 +22,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -75,18 +77,15 @@ fun BedtimeIntroScreen(onBack: () -> Unit, onSetup: () -> Unit = {}) {
 
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.intro_title),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         },
@@ -116,7 +115,7 @@ fun BedtimeIntroScreen(onBack: () -> Unit, onSetup: () -> Unit = {}) {
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             // Hero: moon illustration + subtitle (title lives in the large top bar)
             item {

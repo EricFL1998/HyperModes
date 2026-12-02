@@ -1,5 +1,9 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,17 +15,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.automation.AutomationCatalog
-import com.banana.hypermodes.automation.AutomationCatalog.Category
+import com.banana.hypermodes.automation.localizedDescription
+import com.banana.hypermodes.automation.localizedLabel
+import com.banana.hypermodes.automation.localizedName
+import com.banana.hypermodes.automation.matchesQuery
+import com.banana.hypermodes.automation.toAutomationAction
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -37,69 +43,29 @@ fun AutomationActionPickerScreen(
     BackHandler(onBack = onBack)
     var searchQuery by remember { mutableStateOf("") }
 
-    // 目录中的全部操作
-    val allActions = remember {
-        AutomationCatalog.visibleEntries.map { entry ->
-            AutomationAction(
-                id = entry.id,
-                name = entry.name,
-                icon = entry.icon,
-                iconColor = entry.iconColor,
-                description = entry.description
-            )
+    val resources = LocalResources.current
+    val groupedActions = if (searchQuery.isEmpty()) {
+        AutomationCatalog.grouped().map { (category, entries) ->
+            category.localizedLabel(resources) to entries.map { it.toAutomationAction() }
         }
-    }
-
-    // 根据搜索过滤
-    val filteredActions = remember(searchQuery, allActions) {
-        if (searchQuery.isEmpty()) {
-            allActions
-        } else {
-            allActions.filter { action ->
-                action.name.contains(searchQuery, ignoreCase = true) ||
-                        action.description.contains(searchQuery, ignoreCase = true)
-            }
-        }
-    }
-
-    // 分组显示
-    val groupedActions = remember(filteredActions, searchQuery) {
-        buildList {
-            if (searchQuery.isEmpty()) {
-                // 未搜索时分组显示
-                AutomationCatalog.grouped().forEach { (category, entries) ->
-                    val categoryActions = entries.map { entry ->
-                        AutomationAction(
-                            id = entry.id,
-                            name = entry.name,
-                            icon = entry.icon,
-                            iconColor = entry.iconColor,
-                            description = entry.description
-                        )
-                    }
-                    add(category.label to categoryActions.filter { it in filteredActions })
-                }
-            } else {
-                // 搜索时不分组
-                add("搜索结果" to filteredActions)
-            }
-        }.filter { it.second.isNotEmpty() }
+    } else {
+        val matches = AutomationCatalog.visibleEntries
+            .map { it.toAutomationAction() }
+            .filter { it.matchesQuery(resources, searchQuery) }
+        listOf(null to matches)
     }
 
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.add_action),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         }
@@ -110,7 +76,7 @@ fun AutomationActionPickerScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -137,7 +103,7 @@ fun AutomationActionPickerScreen(
 
             // 分组操作列表
             groupedActions.forEach { (groupName, actions) ->
-                if (searchQuery.isEmpty()) {
+                if (groupName != null) {
                     item {
                         SmallTitle(
                             text = groupName,
@@ -169,6 +135,8 @@ private fun AutomationActionCard(
     action: AutomationAction,
     onClick: () -> Unit
 ) {
+    val resources = LocalResources.current
+    val description = action.localizedDescription(resources)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -200,13 +168,13 @@ private fun AutomationActionCard(
             // 文本信息
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = action.name,
+                    text = action.localizedName(resources),
                     style = MiuixTheme.textStyles.body1
                 )
-                if (action.description.isNotEmpty()) {
+                if (description.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = action.description,
+                        text = description,
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )

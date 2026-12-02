@@ -1,5 +1,10 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.banana.hypermodes.R
@@ -22,9 +28,8 @@ import com.banana.hypermodes.data.IntentConfig
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Add
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -65,28 +70,25 @@ fun IntentTriggerPickerScreen(
 
     val scrollBehavior = MiuixScrollBehavior(top.yukonga.miuix.kmp.basic.rememberTopAppBarState())
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.trigger_intent),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(
+                    GlassBackButton(
                         onClick = onBack
-                    ) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = "Back"
-                        )
-                    }
+                    )
                 },
                 actions = {
                     IconButton(onClick = {
                         filePickerLauncher.launch(arrayOf("application/json"))
                     }) {
                         Icon(
-                            imageVector = MiuixIcons.Add,
-                            contentDescription = "Add"
+                            imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                            contentDescription = stringResource(R.string.add)
                         )
                     }
                 }
@@ -96,10 +98,14 @@ fun IntentTriggerPickerScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .overScrollVertical(),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp)
+            contentPadding = PaddingValues(
+                start = padding.calculateStartPadding(LocalLayoutDirection.current) + 12.dp,
+                end = padding.calculateEndPadding(LocalLayoutDirection.current) + 12.dp,
+                top = padding.calculateTopPadding() + 12.dp,
+                bottom = padding.calculateBottomPadding() + 12.dp
+            )
         ) {
             // Show existing intent triggers
             val intentTriggers = editedMode.settings.triggerGroups
@@ -157,7 +163,7 @@ fun IntentTriggerPickerScreen(
                             if (trigger.packageName != null) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = stringResource(R.string.intent_package) + ": " + trigger.packageName,
+                                    text = stringResource(R.string.intent_package_details, trigger.packageName),
                                     style = MiuixTheme.textStyles.body2,
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                 )
@@ -246,59 +252,60 @@ fun IntentTriggerPickerScreen(
                 }
             }
         }
-    }
 
-    // Import confirmation dialog
-    if (showImportDialog && importedConfig != null) {
-        top.yukonga.miuix.kmp.overlay.OverlayDialog(
-            show = showImportDialog,
-            onDismissRequest = { showImportDialog = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(24.dp)
+        // Import confirmation dialog
+        if (showImportDialog && importedConfig != null) {
+            GlassDialog(
+                backdrop = LocalPageBackdrop.current,
+                show = showImportDialog,
+                onDismissRequest = { showImportDialog = false }
             ) {
-                Text(
-                    text = stringResource(R.string.import_intent_config_title),
-                    style = MiuixTheme.textStyles.headline2
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = stringResource(R.string.import_intent_config_message, importedConfig?.appName ?: ""),
-                    style = MiuixTheme.textStyles.body1
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.import_intent_config_desc),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-                Spacer(modifier = Modifier.height(24.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp)
                 ) {
-                    TextButton(
-                        text = stringResource(R.string.cancel),
-                        onClick = { showImportDialog = false },
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = stringResource(R.string.import_intent_config_title),
+                        style = MiuixTheme.textStyles.headline2
                     )
-                    TextButton(
-                        text = stringResource(R.string.import_confirmed),
-                        onClick = {
-                            importedConfig?.let { config ->
-                                ImportedIntentStore.save(context, config)
-                                importedConfigs = ImportedIntentStore.loadAll(context)
-                            }
-                            showImportDialog = false
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = stringResource(R.string.import_intent_config_message, importedConfig?.appName ?: ""),
+                        style = MiuixTheme.textStyles.body1
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.import_intent_config_desc),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        TextButton(
+                            text = stringResource(R.string.cancel),
+                            onClick = { showImportDialog = false },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            text = stringResource(R.string.import_confirmed),
+                            onClick = {
+                                importedConfig?.let { config ->
+                                    ImportedIntentStore.save(context, config)
+                                    importedConfigs = ImportedIntentStore.loadAll(context)
+                                }
+                                showImportDialog = false
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColorsPrimary()
+                        )
+                    }
                 }
             }
         }
-    }
 
+    }
 }

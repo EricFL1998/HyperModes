@@ -245,7 +245,7 @@ fun AutomationAction.toAutomationBlock(): AutomationBlock {
     )
 }
 
-private fun defaultParametersFor(type: BlockType): List<BlockParameter> = when (type) {
+internal fun defaultParametersFor(type: BlockType): List<BlockParameter> = when (type) {
     // ==================== 触发条件 ====================
     is BlockType.TriggerTime -> listOf(
         BlockParameter.StringParam("start", "开始时间 (HH:mm)", ""),

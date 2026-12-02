@@ -1,7 +1,10 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -12,7 +15,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,19 +51,12 @@ import com.banana.hypermodes.protocol.Protocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
+import com.banana.hypermodes.ui.theme.HyperModesTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.darkColorScheme
-import top.yukonga.miuix.kmp.theme.lightColorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -94,9 +88,7 @@ class AiKeyActionPickerActivity : ComponentActivity() {
         }
 
         setContent {
-            MiuixTheme(
-                colors = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()
-            ) {
+            HyperModesTheme {
                 Box(modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background)) {
                     AiKeyPickerScreen(
                         kind = kind,
@@ -220,18 +212,15 @@ class AiKeyActionPickerActivity : ComponentActivity() {
             }
         }
 
-        Scaffold(
+        GlassPageScaffold(
             topBar = {
-                TopAppBar(
+                GlassTopAppBar(
+                    backdrop = LocalPageBackdrop.current,
+                    progressiveBlur = true,
                     title = title,
                     scrollBehavior = scrollBehavior,
                     navigationIcon = {
-                        IconButton(onClick = onCancel) {
-                            Icon(
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = stringResource(R.string.back)
-                            )
-                        }
+                        GlassBackButton(onClick = onCancel)
                     }
                 )
             }
@@ -242,7 +231,7 @@ class AiKeyActionPickerActivity : ComponentActivity() {
                     .scrollEndHaptic()
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(top = padding.calculateTopPadding())
+                contentPadding = padding
             ) {
                 if (kind == KIND_APP) {
                     item {
@@ -292,11 +281,17 @@ class AiKeyActionPickerActivity : ComponentActivity() {
                         } else {
                             items(modes, key = { it.id }) { mode ->
                                 val id = "$KIND_MODE:${mode.id}"
-                                val name = localizedModeName(context, mode)
-                                val subtitle = if (selectedTarget == id) {
-                                    "${mode.description} · 当前选择"
-                                } else {
-                                    mode.description
+                                val name = localizedModeName(mode)
+                                val description = when (mode.id) {
+                                    "dnd" -> stringResource(R.string.mode_dnd_desc)
+                                    "bedtime" -> stringResource(R.string.mode_bedtime_desc)
+                                    "driving" -> stringResource(R.string.mode_driving_desc)
+                                    else -> mode.description
+                                }
+                                val subtitle = when {
+                                    selectedTarget != id -> description
+                                    description.isBlank() -> stringResource(R.string.ai_key_current_selection)
+                                    else -> stringResource(R.string.ai_key_current_selection_with_description, description)
                                 }
                                 // 与 app 主页的模式列表使用同一个 ModeItem 卡片样式。
                                 ModeItem(
@@ -331,7 +326,7 @@ class AiKeyActionPickerActivity : ComponentActivity() {
                     }
                 }
 
-                item { Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding()) }
+                item { Spacer(modifier = Modifier.height(24.dp)) }
             }
         }
     }
@@ -416,13 +411,6 @@ class AiKeyActionPickerActivity : ComponentActivity() {
             Protocol.MODULE_PACKAGE
         )
     }
-}
-
-private fun localizedModeName(context: Context, mode: Mode): String = when (mode.id) {
-    "dnd" -> context.getString(R.string.mode_dnd)
-    "bedtime" -> context.getString(R.string.mode_bedtime)
-    "driving" -> context.getString(R.string.mode_driving)
-    else -> mode.name
 }
 
 private fun android.graphics.drawable.Drawable.toImageBitmap(size: Int = 96) =

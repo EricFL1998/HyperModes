@@ -1,5 +1,7 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -31,8 +33,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -56,12 +56,13 @@ import java.io.File
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Close
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.More
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.squircle.squircleSurface
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -113,7 +114,8 @@ fun ContactFilterDialog(
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit
 ) {
-    top.yukonga.miuix.kmp.overlay.OverlayDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         title = stringResource(R.string.select_contacts),
         show = show,
         onDismissRequest = onDismiss
@@ -188,7 +190,7 @@ fun TriggerRowCard(
             )
             IconButton(onClick = onDelete) {
                 Icon(
-                    imageVector = MiuixIcons.Basic.Close,
+                    imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions
@@ -281,7 +283,7 @@ fun ValueSettingItem(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Icon(
-                    imageVector = MiuixIcons.Basic.ArrowRight,
+                    imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                     contentDescription = null,
                     modifier = Modifier.size(16.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions
@@ -308,7 +310,8 @@ fun SleepReminderDialog(
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit
 ) {
-    top.yukonga.miuix.kmp.overlay.OverlayDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         title = stringResource(R.string.sleep_reminder),
         show = show,
         onDismissRequest = onDismiss
@@ -361,46 +364,23 @@ fun SettingItem(
     modifier: Modifier = Modifier,
     subtitleContent: (@Composable () -> Unit)? = null
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MiuixTheme.textStyles.body1
-                )
-                if (subtitleContent != null) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    subtitleContent()
-                } else if (subtitle.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = subtitle,
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                }
-            }
-            if (onClick == null) {
-                Switch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange
-                )
-            } else {
-                Icon(
-                    imageVector = MiuixIcons.Basic.ArrowRight,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantActions
-                )
-            }
+    Card(modifier = modifier.fillMaxWidth()) {
+        val summary = subtitle.takeIf { it.isNotEmpty() && subtitleContent == null }
+        if (onClick == null) {
+            SwitchPreference(
+                title = title,
+                summary = summary,
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                bottomAction = subtitleContent
+            )
+        } else {
+            ArrowPreference(
+                title = title,
+                summary = summary,
+                onClick = onClick,
+                bottomAction = subtitleContent
+            )
         }
     }
 }
@@ -624,7 +604,8 @@ fun WakeAlarmTurnOffDialog(
     onOnce: () -> Unit,
     onAlways: () -> Unit
 ) {
-    top.yukonga.miuix.kmp.overlay.OverlayDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         title = stringResource(R.string.turn_off_alarm_title),
         show = show,
         onDismissRequest = onDismiss

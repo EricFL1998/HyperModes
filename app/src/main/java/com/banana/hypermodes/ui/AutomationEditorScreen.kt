@@ -1,6 +1,18 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassOverflowButton
+import com.banana.hypermodes.ui.components.GlassOverflowMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import com.banana.hypermodes.ui.components.ModeIcon
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassBackButton
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import android.content.ClipData
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,9 +51,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
@@ -55,33 +67,31 @@ import com.banana.hypermodes.data.ModeStore
 import com.banana.hypermodes.ui.components.TimePickerDialog
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.Add
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import androidx.compose.foundation.background
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import com.banana.hypermodes.automation.AutomationBlock
 import com.banana.hypermodes.automation.BlockParameter
 import com.banana.hypermodes.automation.BlockType
 import com.banana.hypermodes.automation.toAutomationBlock
 import com.banana.hypermodes.automation.AutomationExecutor
 import com.banana.hypermodes.automation.isTriggerBlock
+import com.banana.hypermodes.automation.localizedAutomationChoice
+import com.banana.hypermodes.automation.localizedLabel
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.runtime.rememberCoroutineScope
 import android.widget.Toast
 import com.banana.hypermodes.automation.AutomationStore
 import com.banana.hypermodes.automation.SavedAutomation
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.window.WindowListPopup
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 
 /**
@@ -108,9 +118,11 @@ fun AutomationEditorScreen(
     var wifiPickRequest by remember { mutableStateOf<WifiPickRequest?>(null) }
     var bluetoothPickRequest by remember { mutableStateOf<BluetoothPickRequest?>(null) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    val overflowAnchor = rememberGlassPopupAnchor()
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val scrollBehavior = MiuixScrollBehavior()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri: Uri? ->
@@ -224,21 +236,18 @@ fun AutomationEditorScreen(
         onBack()
     }
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.automation_title),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = {
+                    GlassBackButton(onClick = {
                         onSave(blocks)
                         onBack()
-                    }) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    })
                 },
                 actions = {
                     IconButton(
@@ -250,14 +259,18 @@ fun AutomationEditorScreen(
                                         val result = executor.execute(blocks)
                                         Toast.makeText(
                                             context,
-                                            if (result.success) "✅ ${result.message}" 
-                                            else "❌ ${result.message}",
+                                            resources.getString(
+                                                if (result.success) R.string.automation_result_success
+                                                else R.string.automation_result_failure,
+                                                result.message
+                                            ),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     } catch (e: Exception) {
+                                        android.util.Log.e("AutomationEditor", "Automation test failed", e)
                                         Toast.makeText(
                                             context,
-                                            context.getString(R.string.execution_error, e.message),
+                                            resources.getString(R.string.execution_error),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     } finally {
@@ -269,67 +282,48 @@ fun AutomationEditorScreen(
                         enabled = !isExecuting && blocks.isNotEmpty()
                     ) {
                         Icon(
-                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            imageVector = MiuixIcons.Symbol.Play.toImageVector(),
                             contentDescription = stringResource(R.string.action_test)
                         )
                     }
-                    IconButton(onClick = { showOverflowMenu = true }) {
-                        Icon(
-                            imageVector = MiuixIcons.More,
-                            contentDescription = null
-                        )
-                    }
-                    // miuix dropdown anchored to the ⋮ button
-                    WindowListPopup(
-                        show = showOverflowMenu,
-                        popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-                        alignment = PopupPositionProvider.Align.TopEnd,
-                        onDismissRequest = { showOverflowMenu = false }
-                    ) {
-                        ListPopupColumn {
-                            DropdownImpl(
-                                text = stringResource(R.string.rename),
-                                optionSize = 3,
-                                isSelected = false,
-                                index = 0,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    onRename(automation)
-                                }
-                            )
-                            DropdownImpl(
-                                text = stringResource(R.string.export_automation),
-                                optionSize = 3,
-                                isSelected = false,
-                                index = 1,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    exportLauncher.launch(
-                                        "${automation.name.filter { it.isLetterOrDigit() || it == '-' }.ifBlank { "automation" }}.json"
-                                    )
-                                }
-                            )
-                            DropdownImpl(
-                                text = stringResource(R.string.delete),
-                                optionSize = 3,
-                                isSelected = false,
-                                index = 2,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    showDeleteConfirm = true
-                                }
-                            )
-                        }
-                    }
+                    GlassOverflowButton(overflowAnchor, onClick = { showOverflowMenu = true })
                 }
             )
         },
+        overlay = {
+            GlassOverflowMenu(overflowAnchor, showOverflowMenu, onDismiss = { showOverflowMenu = false }) {
+                GlassPopupItem(
+                    text = stringResource(R.string.rename),
+                    onClick = {
+                    showOverflowMenu = false
+                    onRename(automation)
+                    }
+                )
+                GlassPopupItem(
+                    text = stringResource(R.string.export_automation),
+                    onClick = {
+                    showOverflowMenu = false
+                    val filename = automation.name.filter { it.isLetterOrDigit() || it == '-' }
+                        .ifBlank { resources.getString(R.string.editor_export_filename) }
+                    exportLauncher.launch("$filename.json")
+                    }
+                )
+                GlassPopupItem(
+                    text = stringResource(R.string.delete),
+                    onClick = {
+                    showOverflowMenu = false
+                    showDeleteConfirm = true
+                    }
+                )
+            }
+        },
         floatingActionButton = {
-            FloatingActionButton(
+            GlassFloatingActionButton(
+                backdrop = LocalPageBackdrop.current,
                 onClick = { showAddActionDialog = true }
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Add,
+                    imageVector = MiuixIcons.Symbol.Add.toImageVector(),
                     contentDescription = stringResource(R.string.add),
                     tint = MiuixTheme.colorScheme.onPrimary
                 )
@@ -341,7 +335,8 @@ fun AutomationEditorScreen(
         dragController.topLevelIds = blocks.map { it.id }
 
         // 删除确认对话框
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showDeleteConfirm,
             onDismissRequest = { showDeleteConfirm = false }
         ) {
@@ -672,6 +667,7 @@ private fun WifiTriggerEditor(
     onUpdate: (AutomationBlock) -> Unit,
     onPickWifi: (BlockParameter.StringParam) -> Unit
 ) {
+    val context = LocalContext.current
     val ssidParam = block.parameters.find { it.key == "ssid" } as? BlockParameter.StringParam
     val connectParam = block.parameters.find { it.key == "connect" } as? BlockParameter.ChoiceParam
 
@@ -692,6 +688,7 @@ private fun WifiTriggerEditor(
             .fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         // WiFi 图标
         Box(
             modifier = Modifier
@@ -717,7 +714,8 @@ private fun WifiTriggerEditor(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = if (ssidParam?.value.isNullOrBlank()) "全部 WiFi" else ssidParam!!.value,
+                text = ssidParam?.value?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.editor_any_wifi),
                 color = Color(0xFF0A84FF),
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
@@ -735,24 +733,19 @@ private fun WifiTriggerEditor(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = connectParam?.value ?: "已加入",
+                text = (connectParam?.value ?: "已加入").localizedAutomationChoice(context),
                 color = Color(0xFF0A84FF),
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
         }
-        Spacer(modifier = Modifier.width(6.dp))
-
-        Text(
-            text = "时",
-            style = MiuixTheme.textStyles.body1,
-            color = MiuixTheme.colorScheme.onSurface
-        )
+        TriggerWord(R.string.editor_when_suffix, Modifier.padding(start = 6.dp))
     }
 
     // 条件菜单
     if (showConnectMenu) {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showConnectMenu,
             onDismissRequest = { showConnectMenu = false }
         ) {
@@ -762,7 +755,7 @@ private fun WifiTriggerEditor(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = "触发条件",
+                    text = stringResource(R.string.triggers_section),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -779,7 +772,7 @@ private fun WifiTriggerEditor(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = option,
+                            text = option.localizedAutomationChoice(context),
                             style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f)
                         )
@@ -828,7 +821,12 @@ private fun IntentTriggerEditor(
         ""
     }
     val bound = intentName.isNotBlank()
-    val displayText = if (bound) "$appName · $intentName" else "拖入意图"
+    val displayText = if (bound) "$appName · $intentName" else stringResource(R.string.editor_drop_intent)
+    val dragDisplayText by rememberUpdatedState(displayText)
+    val shadowLabel by rememberUpdatedState(
+        if (bound) stringResource(R.string.editor_when_intent, displayText)
+        else stringResource(R.string.trigger_intent)
+    )
 
     // 用于区分长按位置是在胶囊内（拖出意图）还是胶囊外/空白处（整体拖动"当"模块）
     var rowBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -863,7 +861,7 @@ private fun IntentTriggerEditor(
                                     dc.draggedSubtreeIds = setOf(newId)
                                 }
                                 val shadow = BlockDragShadowBuilder(
-                                    label = displayText,
+                                    label = dragDisplayText,
                                     density = density,
                                     widthPx = dragController?.blockBounds
                                         ?.get(block.id)?.width?.toInt()
@@ -886,7 +884,6 @@ private fun IntentTriggerEditor(
                                     dc.blockBounds[block.id]?.height ?: 0f
                                 dc.draggedSubtreeIds = collectSubtreeIds(block)
                             }
-                            val shadowLabel = "当 $displayText 时"
                             val shadow = BlockDragShadowBuilder(
                                 label = shadowLabel,
                                 density = density,
@@ -911,12 +908,7 @@ private fun IntentTriggerEditor(
             },
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = "当",
-            style = MiuixTheme.textStyles.body1,
-            color = MiuixTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(end = 6.dp)
-        )
+        TriggerWord(R.string.editor_intent_when_prefix, Modifier.padding(end = 6.dp))
         // 意图图标
         Box(
             modifier = Modifier
@@ -947,12 +939,7 @@ private fun IntentTriggerEditor(
                 style = MiuixTheme.textStyles.body1
             )
         }
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = "时",
-            style = MiuixTheme.textStyles.body1,
-            color = MiuixTheme.colorScheme.onSurface
-        )
+        TriggerWord(R.string.editor_when_suffix, Modifier.padding(start = 6.dp))
     }
 }
 
@@ -1009,6 +996,20 @@ private class BlockDragShadowBuilder(
 }
 
 
+@Composable
+private fun TriggerWord(@StringRes resId: Int, modifier: Modifier = Modifier) {
+    val word = stringResource(resId)
+    if (word.isNotEmpty()) {
+        Text(
+            text = word,
+            style = MiuixTheme.textStyles.body1,
+            color = MiuixTheme.colorScheme.onSurface,
+            modifier = modifier
+        )
+    }
+}
+
+
 /**
  * 发送意图的一行句子式编辑器：
  * 📨 [意图名]
@@ -1022,7 +1023,7 @@ private fun SendIntentEditor(
     val context = LocalContext.current
     val packageName = block.stringParam("packageName")
     val intentName = block.stringParam("intentName")
-        .ifBlank { "未命名意图" }
+        .ifBlank { stringResource(R.string.editor_unnamed_intent) }
     // 按包名解析 app 名称（来自已导入配置）；找不到时回退显示包名
     val appName = ImportedIntentStore.loadAllCached(context)
         .firstOrNull { it.packageName == packageName }
@@ -1070,6 +1071,7 @@ private fun BluetoothTriggerEditor(
     onUpdate: (AutomationBlock) -> Unit,
     onPickBluetooth: (BlockParameter.StringParam) -> Unit
 ) {
+    val context = LocalContext.current
     val deviceParam = block.parameters.find { it.key == "device" } as? BlockParameter.StringParam
     val connectParam = block.parameters.find { it.key == "connect" } as? BlockParameter.ChoiceParam
 
@@ -1093,6 +1095,7 @@ private fun BluetoothTriggerEditor(
             .fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         // 蓝牙图标
         Box(
             modifier = Modifier
@@ -1118,7 +1121,7 @@ private fun BluetoothTriggerEditor(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = deviceName ?: "全部蓝牙设备",
+                text = deviceName ?: stringResource(R.string.editor_any_bluetooth),
                 color = Color(0xFF0A84FF),
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
@@ -1136,24 +1139,19 @@ private fun BluetoothTriggerEditor(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = connectParam?.value ?: "已连接",
+                text = (connectParam?.value ?: "已连接").localizedAutomationChoice(context),
                 color = Color(0xFF0A84FF),
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
         }
-        Spacer(modifier = Modifier.width(6.dp))
-
-        Text(
-            text = "时",
-            style = MiuixTheme.textStyles.body1,
-            color = MiuixTheme.colorScheme.onSurface
-        )
+        TriggerWord(R.string.editor_when_suffix, Modifier.padding(start = 6.dp))
     }
 
     // 条件菜单
     if (showConnectMenu) {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showConnectMenu,
             onDismissRequest = { showConnectMenu = false }
         ) {
@@ -1163,7 +1161,7 @@ private fun BluetoothTriggerEditor(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = "触发条件",
+                    text = stringResource(R.string.triggers_section),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -1180,7 +1178,7 @@ private fun BluetoothTriggerEditor(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = option,
+                            text = option.localizedAutomationChoice(context),
                             style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f)
                         )
@@ -1209,10 +1207,15 @@ private fun StateChipEditor(
     onUpdate: (AutomationBlock) -> Unit,
     showWhenSuffix: Boolean = true
 ) {
+    val context = LocalContext.current
     val stateParam = block.parameters.find { it.key == "state" } as? BlockParameter.ChoiceParam
     var showStateMenu by remember { mutableStateOf(false) }
     // 深色模式的状态胶囊已含"深色/浅色"，名称只显示"模式"避免重复
-    val displayName = if (block.type is BlockType.SetDarkMode) "模式" else block.label
+    val displayName = if (block.type is BlockType.SetDarkMode) {
+        stringResource(R.string.automation_category_mode)
+    } else {
+        block.localizedLabel(context)
+    }
 
     fun updateParam(updated: BlockParameter) {
         onUpdate(
@@ -1230,6 +1233,7 @@ private fun StateChipEditor(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (showWhenSuffix) {
+            TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
             // 状态图标
             Box(
                 modifier = Modifier
@@ -1256,21 +1260,16 @@ private fun StateChipEditor(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = stateParam?.value ?: "开启",
+                text = (stateParam?.value ?: "开启").localizedAutomationChoice(context),
                 color = Color(0xFF0A84FF),
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
         }
-        Spacer(modifier = Modifier.width(6.dp))
-
         if (showWhenSuffix) {
-            Text(
-                text = "时",
-                style = MiuixTheme.textStyles.body1,
-                color = MiuixTheme.colorScheme.onSurface
-            )
+            TriggerWord(R.string.editor_when_suffix, Modifier.padding(start = 6.dp))
         } else {
+            Spacer(modifier = Modifier.width(6.dp))
             // 操作类：状态词在前，名称在后（如 "开启 蓝牙"）
             Text(
                 text = displayName,
@@ -1283,7 +1282,8 @@ private fun StateChipEditor(
 
     // 状态菜单
     if (showStateMenu) {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showStateMenu,
             onDismissRequest = { showStateMenu = false }
         ) {
@@ -1293,7 +1293,7 @@ private fun StateChipEditor(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = "状态",
+                    text = stringResource(R.string.automation_param_state),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -1310,7 +1310,7 @@ private fun StateChipEditor(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = option,
+                            text = option.localizedAutomationChoice(context),
                             style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f)
                         )
@@ -1340,6 +1340,8 @@ private fun BatteryLevelEditor(
     onUpdate: (AutomationBlock) -> Unit,
     showWhenSuffix: Boolean = true
 ) {
+    val context = LocalContext.current
+    val resources = LocalResources.current
     val operatorParam = block.parameters.find { it.key == "operator" } as? BlockParameter.ChoiceParam
     val levelParam = block.parameters.find { it.key == "level" } as? BlockParameter.IntParam
     var showOperatorMenu by remember { mutableStateOf(false) }
@@ -1359,6 +1361,9 @@ private fun BatteryLevelEditor(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (showWhenSuffix) {
+            TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
+        }
         // 状态图标
         Box(
             modifier = Modifier
@@ -1384,7 +1389,7 @@ private fun BatteryLevelEditor(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = operatorParam?.value ?: "高于",
+                text = (operatorParam?.value ?: "高于").localizedAutomationChoice(context),
                 color = Color(0xFF0A84FF),
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
@@ -1402,7 +1407,7 @@ private fun BatteryLevelEditor(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "${levelParam?.value ?: 20}%",
+                text = stringResource(R.string.editor_percentage, levelParam?.value ?: 20),
                 color = Color(0xFF0A84FF),
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
@@ -1410,18 +1415,14 @@ private fun BatteryLevelEditor(
         }
 
         if (showWhenSuffix) {
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "时",
-                style = MiuixTheme.textStyles.body1,
-                color = MiuixTheme.colorScheme.onSurface
-            )
+            TriggerWord(R.string.editor_when_suffix, Modifier.padding(start = 6.dp))
         }
     }
 
     // 运算符菜单
     if (showOperatorMenu) {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showOperatorMenu,
             onDismissRequest = { showOperatorMenu = false }
         ) {
@@ -1431,7 +1432,7 @@ private fun BatteryLevelEditor(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = "比较方式",
+                    text = stringResource(R.string.automation_param_operator),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -1448,7 +1449,7 @@ private fun BatteryLevelEditor(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = option,
+                            text = option.localizedAutomationChoice(context),
                             style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f)
                         )
@@ -1467,7 +1468,8 @@ private fun BatteryLevelEditor(
 
     // 百分比滚动数字选择器
     if (showLevelPicker) {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showLevelPicker,
             onDismissRequest = { showLevelPicker = false }
         ) {
@@ -1477,7 +1479,7 @@ private fun BatteryLevelEditor(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = "电量百分比",
+                    text = stringResource(R.string.automation_param_battery_percent),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -1487,7 +1489,7 @@ private fun BatteryLevelEditor(
                         if (levelParam != null) updateParam(levelParam.copy(value = value))
                     },
                     range = 0..100,
-                    label = { "$it%" }
+                    label = { resources.getString(R.string.editor_percentage, it) }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
@@ -1500,7 +1502,7 @@ private fun BatteryLevelEditor(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "确定",
+                        text = stringResource(R.string.done),
                         style = MiuixTheme.textStyles.body1,
                         color = MiuixTheme.colorScheme.onPrimary
                     )
@@ -1530,6 +1532,7 @@ private fun SentenceChipEditor(
     advancedKeys: List<String> = emptyList(),
     showWhenSuffix: Boolean = false
 ) {
+    val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
 
     fun updateParam(updated: BlockParameter) {
@@ -1546,6 +1549,9 @@ private fun SentenceChipEditor(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (showWhenSuffix) {
+            TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
+        }
         // 状态图标
         Box(
             modifier = Modifier
@@ -1567,6 +1573,7 @@ private fun SentenceChipEditor(
             if (param != null) {
                 ParamChip(
                     param = param,
+                    type = block.type,
                     onChange = { updateParam(it) },
                     onPickApps = { onPickApps(it) }
                 )
@@ -1575,15 +1582,9 @@ private fun SentenceChipEditor(
         }
 
         if (showWhenSuffix) {
-            Text(
-                text = "时",
-                style = MiuixTheme.textStyles.body1,
-                color = MiuixTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.weight(1f))
-        } else {
-            Spacer(modifier = Modifier.weight(1f))
+            TriggerWord(R.string.editor_when_suffix)
         }
+        Spacer(modifier = Modifier.weight(1f))
 
         // 高级选项展开按钮（学时间触发器）
         if (advancedKeys.isNotEmpty()) {
@@ -1615,13 +1616,14 @@ private fun SentenceChipEditor(
                 val param = block.parameters.find { it.key == key }
                 if (param != null) {
                     Text(
-                        text = param.label,
+                        text = param.localizedLabel(context, block.type),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(end = 8.dp)
                     )
                     ParamChip(
                         param = param,
+                        type = block.type,
                         onChange = { updateParam(it) },
                         onPickApps = { onPickApps(it) }
                     )
@@ -1644,6 +1646,7 @@ private fun SentenceChipEditor(
 @Composable
 private fun ParamChip(
     param: BlockParameter,
+    type: BlockType,
     onChange: (BlockParameter) -> Unit,
     onPickApps: (BlockParameter.StringParam) -> Unit
 ) {
@@ -1653,6 +1656,7 @@ private fun ParamChip(
     var showTimePicker by remember { mutableStateOf(false) }
     // 模式选择需要模式列表：默认三个内置模式做本地化，其余用保存的名称
     val context = LocalContext.current
+    val resources = LocalResources.current
     var modes by remember { mutableStateOf<List<Mode>?>(null) }
     LaunchedEffect(Unit) {
         if (param is BlockParameter.StringParam && param.key == "modeId") {
@@ -1665,12 +1669,16 @@ private fun ParamChip(
 
     when (param) {
         is BlockParameter.ChoiceParam -> {
-            label = param.value
+            label = param.value.localizedAutomationChoice(context)
             onClick = { showMenu = true }
         }
         is BlockParameter.IntParam -> {
             // max==100 的数值默认是百分比，但重复次数(count)除外
-            label = "${param.value}${if (param.max == 100 && param.key != "count") "%" else ""}"
+            label = if (param.max == 100 && param.key != "count") {
+                stringResource(R.string.editor_percentage, param.value)
+            } else {
+                param.value.toString()
+            }
             onClick = { showNumberPicker = true }
         }
         is BlockParameter.StringParam -> {
@@ -1679,12 +1687,18 @@ private fun ParamChip(
                     val count = param.value.split(",")
                         .map { it.trim() }
                         .count { it.isNotEmpty() }
-                    label = if (count > 0) "已选 $count 个应用" else "选择应用..."
+                    label = if (count > 0) {
+                        pluralStringResource(R.plurals.editor_selected_apps, count, count)
+                    } else if (param.key == "package" || type is BlockType.OpenApp) {
+                        stringResource(R.string.select_app)
+                    } else {
+                        stringResource(R.string.select_app_multi)
+                    }
                     onClick = { onPickApps(param) }
                 }
                 "modeId" -> {
                     label = if (param.value.isBlank()) {
-                        "选择模式..."
+                        stringResource(R.string.ai_key_pick_mode_title)
                     } else {
                         modes?.find { it.id == param.value }
                             ?.let { localizedModeName(it) }
@@ -1702,13 +1716,13 @@ private fun ParamChip(
                     onClick = { showTimePicker = true }
                 }
                 else -> {
-                    label = param.value.ifBlank { "未设置" }
+                    label = param.value.ifBlank { stringResource(R.string.editor_not_set) }
                     onClick = { showMenu = true }
                 }
             }
         }
         is BlockParameter.BooleanParam -> {
-            label = if (param.value) "开启" else "关闭"
+            label = stringResource(if (param.value) R.string.mode_on else R.string.mode_off)
             onClick = { onChange(param.copy(value = !param.value)) }
         }
     }
@@ -1731,7 +1745,8 @@ private fun ParamChip(
 
     // 选项菜单
     if (showMenu && param is BlockParameter.ChoiceParam) {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showMenu,
             onDismissRequest = { showMenu = false }
         ) {
@@ -1741,7 +1756,7 @@ private fun ParamChip(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = param.label,
+                    text = param.localizedLabel(context, type),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -1758,7 +1773,7 @@ private fun ParamChip(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = option,
+                            text = option.localizedAutomationChoice(context),
                             style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f)
                         )
@@ -1777,7 +1792,8 @@ private fun ParamChip(
 
     // 数值滚动选择器
     if (showNumberPicker && param is BlockParameter.IntParam) {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showNumberPicker,
             onDismissRequest = { showNumberPicker = false }
         ) {
@@ -1787,7 +1803,7 @@ private fun ParamChip(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = param.label,
+                    text = param.localizedLabel(context, type),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -1795,7 +1811,10 @@ private fun ParamChip(
                     value = param.value,
                     onValueChange = { onChange(param.copy(value = it)) },
                     range = param.min..param.max,
-                    label = { "$it${if (param.max == 100) "%" else ""}" }
+                    label = { value ->
+                        if (param.max == 100) resources.getString(R.string.editor_percentage, value)
+                        else value.toString()
+                    }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Box(
@@ -1808,7 +1827,7 @@ private fun ParamChip(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "确定",
+                        text = stringResource(R.string.done),
                         style = MiuixTheme.textStyles.body1,
                         color = MiuixTheme.colorScheme.onPrimary
                     )
@@ -1819,7 +1838,8 @@ private fun ParamChip(
 
     // 模式选择
     if (showModePicker && param is BlockParameter.StringParam && param.key == "modeId") {
-        OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showModePicker,
             onDismissRequest = { showModePicker = false }
         ) {
@@ -1829,7 +1849,7 @@ private fun ParamChip(
                     .padding(5.dp)
             ) {
                 Text(
-                    text = "选择模式",
+                    text = stringResource(R.string.ai_key_pick_mode_title),
                     style = MiuixTheme.textStyles.title3,
                     modifier = Modifier.padding(bottom = 12.dp)
                 )
@@ -1845,11 +1865,7 @@ private fun ParamChip(
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = mode.icon,
-                            fontSize = 20.sp,
-                            modifier = Modifier.padding(end = 12.dp)
-                        )
+                        ModeIcon(mode.icon, modifier = Modifier.padding(end = 12.dp).size(24.dp))
                         Text(
                             text = localizedModeName(mode),
                             style = MiuixTheme.textStyles.body1,
@@ -1889,16 +1905,6 @@ private fun ParamChip(
             }
         )
     }
-}
-
-
-/** 模式显示名：默认三个内置模式（dnd/bedtime/driving）做本地化，其余用保存的名称。 */
-@Composable
-private fun localizedModeName(mode: Mode): String = when (mode.id) {
-    "dnd" -> stringResource(R.string.mode_dnd)
-    "bedtime" -> stringResource(R.string.mode_bedtime)
-    "driving" -> stringResource(R.string.mode_driving)
-    else -> mode.name
 }
 
 
@@ -2605,6 +2611,7 @@ private fun BlockCard(
                             Spacer(modifier = Modifier.height(6.dp))
                             ParameterEditor(
                                 param = param,
+                                type = block.type,
                                 onChange = { newParam ->
                                     onUpdate(
                                         block.copy(
@@ -3003,9 +3010,11 @@ private fun DragGapPlaceholder(
 @Composable
 private fun ParameterEditor(
     param: BlockParameter,
+    type: BlockType,
     onChange: (BlockParameter) -> Unit,
     onPickApps: (BlockParameter) -> Unit = {}
 ) {
+    val context = LocalContext.current
     when (param) {
         is BlockParameter.BooleanParam -> {
             Row(
@@ -3014,7 +3023,7 @@ private fun ParameterEditor(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = param.label,
+                    text = param.localizedLabel(context, type),
                     style = MiuixTheme.textStyles.body2
                 )
                 Switch(
@@ -3030,31 +3039,35 @@ private fun ParameterEditor(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = param.label,
+                        text = param.localizedLabel(context, type),
                         style = MiuixTheme.textStyles.body2
                     )
                     Text(
-                        text = "${param.value}${if (param.max == 100) "%" else ""}",
+                        text = if (param.max == 100) stringResource(R.string.editor_percentage, param.value)
+                        else param.value.toString(),
                         style = MiuixTheme.textStyles.body2
                     )
                 }
-                Slider(
-                    value = param.value.toFloat(),
-                    onValueChange = { onChange(param.copy(value = it.toInt())) },
-                    valueRange = param.min.toFloat()..param.max.toFloat(),
-                    steps = param.max - param.min
-                )
+                val range = param.min.toFloat()..param.max.toFloat()
+                if (range.start < range.endInclusive) {
+                    Slider(
+                        value = param.value.toFloat(),
+                        onValueChange = { onChange(param.copy(value = it.roundToInt())) },
+                        valueRange = range
+                    )
+                }
             }
         }
         is BlockParameter.ChoiceParam -> {
             Column {
                 Text(
-                    text = param.label,
+                    text = param.localizedLabel(context, type),
                     style = MiuixTheme.textStyles.body2
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     param.options.forEach { option ->
                         val selected = option == param.value
@@ -3070,7 +3083,7 @@ private fun ParameterEditor(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = option,
+                                text = option.localizedAutomationChoice(context),
                                 style = MiuixTheme.textStyles.body2,
                                 color = if (selected) MiuixTheme.colorScheme.onPrimary
                                     else MiuixTheme.colorScheme.onSurface
@@ -3083,7 +3096,7 @@ private fun ParameterEditor(
         is BlockParameter.StringParam -> {
             Column {
                 Text(
-                    text = param.label,
+                    text = param.localizedLabel(context, type),
                     style = MiuixTheme.textStyles.body2
                 )
                 Spacer(modifier = Modifier.height(6.dp))
@@ -3103,13 +3116,16 @@ private fun ParameterEditor(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (selectedCount > 0) "已选择 $selectedCount 个应用" else "选择应用...",
+                            text = if (selectedCount > 0) {
+                                pluralStringResource(R.plurals.editor_selected_apps, selectedCount, selectedCount)
+                            } else {
+                                stringResource(if (type is BlockType.OpenApp) R.string.select_app else R.string.select_app_multi)
+                            },
                             style = MiuixTheme.textStyles.body1
                         )
                     }
                 } else if (param.key == "modeId") {
                     // 模式选择：点击后弹出模式列表，避免手填 modeId
-                    val context = LocalContext.current
                     var showModePicker by remember { mutableStateOf(false) }
                     var modes by remember { mutableStateOf<List<Mode>?>(null) }
                     LaunchedEffect(Unit) {
@@ -3123,17 +3139,21 @@ private fun ParameterEditor(
                             .background(MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
                             .clickable { showModePicker = true }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (selectedMode != null) {
+                            ModeIcon(selectedMode.icon, modifier = Modifier.size(24.dp))
+                        }
                         Text(
-                            text = selectedMode?.let { "${it.icon} ${it.name}" }
-                                ?: if (param.value.isBlank()) "选择模式..." else param.value,
+                            text = selectedMode?.let { localizedModeName(it) }
+                                ?: param.value.ifBlank { stringResource(R.string.ai_key_pick_mode_title) },
                             style = MiuixTheme.textStyles.body1
                         )
                     }
                     if (showModePicker) {
-                        OverlayDialog(
+                        GlassDialog(
+                            backdrop = LocalPageBackdrop.current,
                             show = showModePicker,
                             onDismissRequest = { showModePicker = false }
                         ) {
@@ -3143,7 +3163,7 @@ private fun ParameterEditor(
                                     .padding(5.dp)
                             ) {
                                 Text(
-                                    text = "选择模式",
+                                    text = stringResource(R.string.ai_key_pick_mode_title),
                                     style = MiuixTheme.textStyles.title3,
                                     modifier = Modifier.padding(bottom = 12.dp)
                                 )
@@ -3159,13 +3179,9 @@ private fun ParameterEditor(
                                             .padding(horizontal = 12.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        ModeIcon(mode.icon, modifier = Modifier.padding(end = 12.dp).size(24.dp))
                                         Text(
-                                            text = mode.icon,
-                                            fontSize = 20.sp,
-                                            modifier = Modifier.padding(end = 12.dp)
-                                        )
-                                        Text(
-                                            text = mode.name,
+                                            text = localizedModeName(mode),
                                             style = MiuixTheme.textStyles.body1,
                                             modifier = Modifier.weight(1f)
                                         )
@@ -3213,6 +3229,7 @@ private fun TimeTriggerEditor(
     block: AutomationBlock,
     onUpdate: (AutomationBlock) -> Unit
 ) {
+    val context = LocalContext.current
     val start = block.parameters.find { it.key == "start" } as? BlockParameter.StringParam
     val repeat = block.parameters.find { it.key == "repeat" } as? BlockParameter.ChoiceParam
 
@@ -3301,12 +3318,15 @@ private fun TimeTriggerEditor(
         // 展开后才显示重复选项
         if (expanded) {
             Spacer(modifier = Modifier.height(14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text(
                     text = stringResource(R.string.repeat_label),
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(end = 12.dp)
+                    modifier = Modifier.align(Alignment.CenterVertically).padding(end = 8.dp)
                 )
                 repeat?.options?.forEach { option ->
                     val selected = option == repeat.value
@@ -3318,12 +3338,11 @@ private fun TimeTriggerEditor(
                                 else MiuixTheme.colorScheme.secondaryContainer
                             )
                             .clickable { updateParam(repeat.copy(value = option)) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .padding(end = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = option,
+                            text = option.localizedAutomationChoice(context),
                             style = MiuixTheme.textStyles.body2,
                             color = if (selected) MiuixTheme.colorScheme.onPrimary
                             else MiuixTheme.colorScheme.onSurface

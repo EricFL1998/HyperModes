@@ -3,11 +3,11 @@ package com.banana.hypermodes.data
 import com.banana.hypermodes.R
 
 /**
- * Maps colorful emojis used in the UI to monochromatic system-style vector icons for the status bar.
+ * Maps saved mode icon keys to Android vector resources for the status bar.
  */
 object ModeIconMapper {
 
-    private val EMOJI_TO_VECTOR = mapOf(
+    private val MODE_ICON_TO_VECTOR = mapOf(
         "🌙" to "ic_stat_moon",
         "🚗" to "ic_stat_car",
         "💼" to "ic_stat_work",
@@ -37,18 +37,28 @@ object ModeIconMapper {
         "🧘" to "ic_stat_zen",
         "✈️" to "ic_stat_plane",
         "📍" to "ic_stat_location",
-        "🏋️" to "ic_stat_exercise"
+        "🏋️" to "ic_stat_exercise",
+        "miuix:eye-protection" to "ic_stat_book",
+        "miuix:battery-saver" to "ic_stat_lightbulb",
+        "miuix:silent" to "ic_stat_mute",
+        "miuix:camera" to "ic_stat_movie",
+        "miuix:recording" to "ic_stat_music",
+        "miuix:wi-fi" to "ic_stat_computer",
+        "miuix:privacy" to "ic_stat_zen",
+        "miuix:study" to "ic_stat_book",
+        "miuix:smart-home" to "ic_stat_home",
+        "miuix:ai" to "ic_stat_star",
     )
 
     /**
-     * Get the resource name of the monochromatic vector for a given emoji.
+     * Get the resource name of the monochromatic vector for a saved mode icon key.
      */
     fun getStatusBarIcon(emoji: String): String {
-        return EMOJI_TO_VECTOR[emoji] ?: "ic_stat_zen"
+        return MODE_ICON_TO_VECTOR[emoji] ?: "ic_stat_zen"
     }
 
     /**
-     * Get the resource ID of the monochromatic vector for a given emoji.
+     * Get the resource ID of the monochromatic vector for a saved mode icon key.
      */
     fun getStatusBarIconRes(emoji: String): Int {
         return when (getStatusBarIcon(emoji)) {

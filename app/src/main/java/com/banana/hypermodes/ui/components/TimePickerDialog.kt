@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui.components
 
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -9,7 +10,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.banana.hypermodes.R
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -24,7 +24,8 @@ fun TimePickerDialog(
     var hour by remember(show) { mutableIntStateOf(initialHour) }
     var minute by remember(show) { mutableIntStateOf(initialMinute) }
 
-    OverlayDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         title = title,
         show = show,
         onDismissRequest = onDismissRequest

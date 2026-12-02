@@ -1,10 +1,14 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.ModeIcon
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -16,7 +20,6 @@ import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.data.Mode
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -27,7 +30,8 @@ fun CreateModeDialog(
     onCreateCustom: () -> Unit,
     onRestoreBuiltIn: (Mode) -> Unit
 ) {
-    OverlayBottomSheet(
+    GlassBottomSheet(
+        backdrop = LocalPageBackdrop.current,
         show = show,
         onDismissRequest = onDismiss,
         title = stringResource(R.string.create_mode)
@@ -49,11 +53,7 @@ fun CreateModeDialog(
                             .padding(horizontal = 28.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "😊",
-                            fontSize = 32.sp,
-                            modifier = Modifier.padding(end = 16.dp)
-                        )
+                        ModeIcon("⭐", modifier = Modifier.padding(end = 16.dp).size(32.dp))
                         Text(
                             text = stringResource(R.string.custom),
                             style = MiuixTheme.textStyles.body1,
@@ -72,19 +72,10 @@ fun CreateModeDialog(
                             .padding(horizontal = 28.dp, vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = builtIn.icon,
-                            fontSize = 32.sp,
-                            modifier = Modifier.padding(end = 16.dp)
-                        )
+                        ModeIcon(builtIn.icon, modifier = Modifier.padding(end = 16.dp).size(32.dp))
                         Column {
                             Text(
-                                text = when (builtIn.id) {
-                                    "dnd" -> stringResource(R.string.mode_dnd)
-                                    "bedtime" -> stringResource(R.string.mode_bedtime)
-                                    "driving" -> stringResource(R.string.mode_driving)
-                                    else -> builtIn.name
-                                },
+                                text = localizedModeName(builtIn),
                                 style = MiuixTheme.textStyles.body1,
                                 fontWeight = FontWeight.Medium
                             )

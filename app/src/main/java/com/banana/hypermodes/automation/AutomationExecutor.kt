@@ -5,6 +5,8 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.location.Location
 import android.location.LocationManager
 import android.media.AudioManager
@@ -20,6 +22,9 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import androidx.annotation.StringRes
+import com.banana.hypermodes.R
+import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.utils.SunTimes
 import com.banana.hypermodes.utils.HolidayCalendar
@@ -27,6 +32,8 @@ import com.banana.hypermodes.bridge.ModeControlBridge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.text.DateFormatSymbols
+import java.util.IllegalFormatException
 import java.util.Locale
 import java.util.TimeZone
 import java.util.Calendar
@@ -95,9 +102,64 @@ class AutomationExecutor(
      */
     private val ops: AutomationSystemOps = systemOps ?: BridgeSystemOps(context)
 
+    // The system server supplies a platform Context. Module strings live in the app package.
+    private val messageResources by lazy {
+        if (context.packageName == Protocol.MODULE_PACKAGE) {
+            context.resources
+        } else {
+            try {
+                context.createPackageContext(Protocol.MODULE_PACKAGE, 0).resources
+            } catch (_: PackageManager.NameNotFoundException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            }
+        }
+    }
+
+    private fun message(@StringRes resource: Int, vararg arguments: Any?): String =
+        messageOrNull(resource, *arguments) ?: "Automation result 0x${resource.toString(16)}"
+
+    private fun messageOrNull(@StringRes resource: Int, vararg arguments: Any?): String? {
+        try {
+            return messageResources?.getString(resource, *arguments)
+        } catch (e: Resources.NotFoundException) {
+            Log.w(TAG, "Automation string unavailable", e)
+        } catch (e: IllegalFormatException) {
+            Log.w(TAG, "Automation string format invalid", e)
+        }
+        return null
+    }
+
+    private fun choiceText(value: String): String =
+        value.automationChoiceResource()?.let { messageOrNull(it) } ?: value
+
     /** 统一把特权操作结果包装成执行结果。 */
     private fun systemResult(ok: Boolean, success: String, failure: String): ExecutionResult =
         if (ok) ExecutionResult(true, success) else ExecutionResult(false, failure)
+
+    private fun toggleResult(ok: Boolean, @StringRes feature: Int, enabled: Boolean): ExecutionResult {
+        val status = when {
+            !ok -> R.string.automation_execution_setting_failed
+            enabled -> R.string.automation_execution_enabled
+            else -> R.string.automation_execution_disabled
+        }
+        return ExecutionResult(ok, message(status, message(feature)))
+    }
+
+    private fun matchStatus(met: Boolean): String =
+        message(if (met) R.string.automation_execution_matched else R.string.automation_execution_not_matched)
+
+    private fun failureMessage(@StringRes summary: Int, exception: Exception): String =
+        logFailure(message(summary), exception)
+
+    private fun settingFailure(@StringRes feature: Int, exception: Exception? = null): String =
+        logFailure(message(R.string.automation_execution_setting_failed, message(feature)), exception)
+
+    private fun logFailure(summary: String, exception: Exception?): String {
+        if (exception != null) Log.w(TAG, summary, exception)
+        return summary
+    }
 
     /**
      * 执行自动化块列表。
@@ -110,14 +172,14 @@ class AutomationExecutor(
         val steps = StepBudget(maxSteps)
         for (block in blocks) {
             if (!steps.consume()) {
-                return ExecutionResult(success = false, message = "执行步骤超过上限，已中止")
+                return ExecutionResult(success = false, message = message(R.string.automation_execution_step_limit))
             }
             val result = executeBlock(block, steps)
             if (!result.success) {
                 return result
             }
         }
-        return ExecutionResult(success = true, message = "执行完成")
+        return ExecutionResult(success = true, message = message(R.string.automation_execution_completed))
     }
 
     /**
@@ -215,17 +277,17 @@ class AutomationExecutor(
             is BlockType.IfCondition -> executeIf(block, steps)
             is BlockType.RepeatCount -> executeRepeatCount(block, steps)
             is BlockType.Wait -> executeWait(block)
-            is BlockType.Comment -> ExecutionResult(success = true, message = "注释已跳过")
+            is BlockType.Comment -> ExecutionResult(success = true, message = message(R.string.automation_execution_comment_skipped))
 
             // ==================== 逻辑运算 ====================
             is BlockType.AndCondition -> executeAnd(block, steps)
             is BlockType.OrCondition -> executeOr(block, steps)
 
             // ==================== 条件判断 ====================
-            is BlockType.CheckWifiState -> checkWifiState(block, expected = block.stateExpected(), label = "WiFi 状态")
-            is BlockType.CheckBluetoothState -> checkBluetoothState(block, expected = block.stateExpected(), label = "蓝牙状态")
+            is BlockType.CheckWifiState -> checkWifiState(block, expected = block.stateExpected(), label = message(R.string.automation_action_check_wifi))
+            is BlockType.CheckBluetoothState -> checkBluetoothState(block, expected = block.stateExpected(), label = message(R.string.automation_action_check_bluetooth))
             is BlockType.CheckBatteryLevel -> checkBatteryLevel(block)
-            is BlockType.CheckChargingState -> checkChargingState(block, expected = block.stateExpected(), label = "充电状态")
+            is BlockType.CheckChargingState -> checkChargingState(block, expected = block.stateExpected(), label = message(R.string.automation_action_check_charging))
             is BlockType.CheckTimeRange -> checkTimeRange(block)
             is BlockType.CheckDayOfWeek -> checkDayOfWeek(block)
             is BlockType.CheckScreenState -> checkScreenState(block, expected = block.stateExpected())
@@ -234,7 +296,7 @@ class AutomationExecutor(
             is BlockType.CheckSilentState -> checkSilentState(block, expected = block.stateExpected())
             is BlockType.CheckMobileDataState -> checkMobileDataState(block, expected = block.stateExpected())
             is BlockType.CheckNetworkType -> checkNetworkType(block)
-            is BlockType.CheckMusicPlaying -> checkMusicPlaying(block, expected = block.stateExpected(), label = "音乐播放")
+            is BlockType.CheckMusicPlaying -> checkMusicPlaying(block, expected = block.stateExpected(), label = message(R.string.automation_action_check_music_playing))
             is BlockType.CheckAppForeground -> checkAppForeground(block)
             is BlockType.CheckAutoRotateState -> checkAutoRotateState(block, expected = block.stateExpected())
             is BlockType.CheckHotspotState -> checkHotspotState(block, expected = block.stateExpected())
@@ -249,10 +311,10 @@ class AutomationExecutor(
      * 触发器块：仅评估触发条件本身，不执行作用域内操作。
      */
     private fun triggerCondition(block: AutomationBlock): ExecutionResult = when (block.type) {
-        is BlockType.TriggerTime -> checkTimeRange(block, "触发")
+        is BlockType.TriggerTime -> checkTimeRange(block)
         is BlockType.TriggerWifi -> checkWifiSsid(block)
         is BlockType.TriggerBluetooth -> checkBluetoothDevice(block)
-        is BlockType.TriggerBattery -> checkBatteryLevel(block, "触发")
+        is BlockType.TriggerBattery -> checkBatteryLevel(block)
         is BlockType.TriggerCharging -> {
             val state = block.choiceParam("state", "开始充电")
             when (state) {
@@ -260,19 +322,19 @@ class AutomationExecutor(
                     val full = currentBatteryStatus() == BatteryManager.BATTERY_STATUS_FULL
                     ExecutionResult(
                         true,
-                        "充电状态：${if (full) "已充满" else "未充满"}",
+                        message(if (full) R.string.automation_execution_battery_full else R.string.automation_execution_battery_not_full),
                         conditionMet = full
                     )
                 }
-                "停止充电" -> checkChargingState(block, expected = false, label = "触发")
-                else -> checkChargingState(block, expected = true, label = "触发")
+                "停止充电" -> checkChargingState(block, expected = false, label = message(R.string.automation_execution_trigger))
+                else -> checkChargingState(block, expected = true, label = message(R.string.automation_execution_trigger))
             }
         }
         is BlockType.TriggerNetwork -> checkNetworkType(block)
         is BlockType.TriggerMusic -> checkMusicPlaying(
             block,
             expected = block.choiceParam("state", "开始播放") == "开始播放",
-            "触发"
+            message(R.string.automation_execution_trigger)
         )
         is BlockType.TriggerApp -> checkAppForeground(block)
         is BlockType.TriggerDayOfWeek -> checkDayOfWeek(block)
@@ -284,7 +346,7 @@ class AutomationExecutor(
             // 导致意图触发偶发失效。
             ExecutionResult(
                 success = true,
-                message = if (matched) "收到意图：$action" else "等待意图：$action",
+                message = message(if (matched) R.string.automation_execution_intent_received else R.string.automation_execution_intent_waiting, action),
                 conditionMet = matched
             )
         }
@@ -293,7 +355,7 @@ class AutomationExecutor(
             val matched = pendingAlarmEvent
             ExecutionResult(
                 true,
-                if (matched) "闹钟正在响铃" else "等待闹钟响铃",
+                message(if (matched) R.string.automation_execution_alarm_ringing else R.string.automation_execution_alarm_waiting),
                 conditionMet = matched
             )
         }
@@ -306,7 +368,7 @@ class AutomationExecutor(
             }
             ExecutionResult(
                 true,
-                if (matched) "屏幕事件：$expected" else "等待屏幕事件：$expected",
+                message(if (matched) R.string.automation_execution_screen_event else R.string.automation_execution_screen_waiting, choiceText(expected)),
                 conditionMet = matched
             )
         }
@@ -318,11 +380,12 @@ class AutomationExecutor(
                 (tagId.isBlank() || pendingNfcTag.equals(tagId, ignoreCase = true))
             ExecutionResult(
                 true,
-                if (matched) "扫描到 NFC 标签：${pendingNfcTag}" else "等待 NFC 标签",
+                if (matched) message(R.string.automation_execution_nfc_scanned, pendingNfcTag)
+                else message(R.string.automation_execution_nfc_waiting),
                 conditionMet = matched
             )
         }
-        else -> ExecutionResult(false, "未知触发类型")
+        else -> ExecutionResult(false, message(R.string.automation_execution_unknown_trigger))
     }
 
     /**
@@ -334,12 +397,12 @@ class AutomationExecutor(
         if (!condition.success) return condition
         return if (condition.conditionMet == true) {
             if (block.children.isEmpty()) {
-                ExecutionResult(true, "触发条件满足，无作用域内操作")
+                ExecutionResult(true, message(R.string.automation_execution_no_trigger_actions))
             } else {
                 execute(block.children, steps.remaining())
             }
         } else {
-            ExecutionResult(true, "触发条件未满足，跳过作用域内操作")
+            ExecutionResult(true, message(R.string.automation_execution_trigger_skipped))
         }
     }
 
@@ -364,92 +427,92 @@ class AutomationExecutor(
     // ==================== 系统控制实现 ====================
 
     private fun executeToggleWifi(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.setWifiEnabled(enabled),
-            "WiFi 已${if (enabled) "开启" else "关闭"}",
-            "WiFi 控制失败"
+            R.string.wifi_control,
+            enabled
         )
     }
 
     private fun executeToggleBluetooth(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.setBluetoothEnabled(enabled),
-            "蓝牙已${if (enabled) "开启" else "关闭"}",
-            "蓝牙控制失败"
+            R.string.bluetooth_control,
+            enabled
         )
     }
 
     private fun executeToggleMobileData(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.setMobileDataEnabled(enabled),
-            "移动数据已${if (enabled) "开启" else "关闭"}",
-            "移动数据控制失败"
+            R.string.automation_action_toggle_mobile_data,
+            enabled
         )
     }
 
     private fun executeToggleAirplane(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.setAirplaneEnabled(enabled),
-            "飞行模式已${if (enabled) "开启" else "关闭"}",
-            "飞行模式控制失败"
+            R.string.airplane_mode,
+            enabled
         )
     }
 
     private fun executeToggleHotspot(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.setHotspotEnabled(enabled),
-            "热点已${if (enabled) "开启" else "关闭"}",
-            "热点${if (enabled) "开启" else "关闭"}失败"
+            R.string.hotspot_control,
+            enabled
         )
     }
 
     private fun executeToggleNfc(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("secure", "nfc_on", if (enabled) "1" else "0"),
-            "NFC 已${if (enabled) "开启" else "关闭"}",
-            "NFC 控制失败"
+            R.string.automation_action_toggle_nfc,
+            enabled
         )
     }
 
     private fun executeToggleGps(block: AutomationBlock, enabled: Boolean): ExecutionResult {
         val mode = if (enabled) 3 else 0 // 3 = 高精度
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("secure", Settings.Secure.LOCATION_MODE, mode.toString()),
-            "定位已${if (enabled) "开启" else "关闭"}",
-            "定位控制失败"
+            R.string.mode_symbol_location,
+            enabled
         )
     }
 
     private fun executeToggleFlashlight(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.setFlashlightEnabled(enabled),
-            "手电筒已${if (enabled) "开启" else "关闭"}",
-            "手电筒控制失败"
+            R.string.automation_action_toggle_flashlight,
+            enabled
         )
     }
 
     private fun executeToggleAutoRotate(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("system", Settings.System.ACCELEROMETER_ROTATION, if (enabled) "1" else "0"),
-            "自动旋转已${if (enabled) "开启" else "关闭"}",
-            "自动旋转控制失败"
+            R.string.automation_action_toggle_auto_rotate,
+            enabled
         )
     }
 
     private fun executeToggleBatterySaver(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("global", "low_power", if (enabled) "1" else "0"),
-            "省电模式已${if (enabled) "开启" else "关闭"}",
-            "省电模式控制失败"
+            R.string.mode_symbol_battery_saver,
+            enabled
         )
     }
 
     private fun executeSetSilentMode(block: AutomationBlock, enabled: Boolean): ExecutionResult {
         // MIUI silence_mode: 4 = 开启, 0 = 关闭
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("system", "silence_mode", if (enabled) "4" else "0"),
-            "静音模式已${if (enabled) "开启" else "关闭"}",
-            "静音模式控制失败"
+            R.string.silent_mode,
+            enabled
         )
     }
 
@@ -465,9 +528,9 @@ class AutomationExecutor(
         }
         return try {
             nm.setInterruptionFilter(filter)
-            ExecutionResult(true, "勿扰模式已设为「$level」")
+            ExecutionResult(true, message(R.string.automation_execution_setting_value, message(R.string.setting_dnd), choiceText(level)))
         } catch (e: Exception) {
-            ExecutionResult(false, "勿扰模式设置失败：${e.message}")
+            ExecutionResult(false, settingFailure(R.string.setting_dnd, e))
         }
     }
 
@@ -486,9 +549,9 @@ class AutomationExecutor(
             val max = audioManager.getStreamMaxVolume(stream)
             val target = (level * max / 100).coerceIn(0, max)
             audioManager.setStreamVolume(stream, target, 0)
-            ExecutionResult(true, "$streamName 音量已设为 $level%")
+            ExecutionResult(true, message(R.string.automation_execution_set_volume, choiceText(streamName), level))
         } catch (e: Exception) {
-            ExecutionResult(false, "音量设置失败：${e.message}")
+            ExecutionResult(false, settingFailure(R.string.automation_param_volume, e))
         }
     }
 
@@ -497,16 +560,16 @@ class AutomationExecutor(
         val value = (level * 255 / 100).coerceIn(0, 255)
         return systemResult(
             ops.writeSetting("system", Settings.System.SCREEN_BRIGHTNESS, value.toString()),
-            "亮度已设为 $level%",
-            "亮度控制失败"
+            message(R.string.automation_execution_set_brightness, level),
+            settingFailure(R.string.automation_param_brightness)
         )
     }
 
     private fun executeSetAutoBrightness(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("system", Settings.System.SCREEN_BRIGHTNESS_MODE, if (enabled) "1" else "0"),
-            "自动亮度已${if (enabled) "开启" else "关闭"}",
-            "自动亮度控制失败"
+            R.string.automation_action_set_auto_brightness,
+            enabled
         )
     }
 
@@ -519,8 +582,8 @@ class AutomationExecutor(
         ops.writeSetting("system", "dark_mode_switch_now", "1")
         return systemResult(
             ok,
-            "深色模式已切换为${if (enabled) "深色" else "浅色"}",
-            "深色模式控制失败"
+            message(R.string.automation_execution_theme_switched, message(if (enabled) R.string.automation_choice_dark else R.string.automation_choice_light)),
+            settingFailure(R.string.automation_action_set_dark_mode)
         )
     }
 
@@ -531,34 +594,34 @@ class AutomationExecutor(
             if (enabled) "1" else "0"
         )
         ops.writeSetting("secure", "accessibility_display_daltonizer", "0")
-        return systemResult(
+        return toggleResult(
             ok,
-            "灰度模式已${if (enabled) "开启" else "关闭"}",
-            "灰度模式控制失败"
+            R.string.grayscale_mode,
+            enabled
         )
     }
 
     private fun executeSetRaiseToWake(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("system", "gesture_wakeup", if (enabled) "1" else "0"),
-            "抬腕亮屏已${if (enabled) "开启" else "关闭"}",
-            "抬腕亮屏控制失败"
+            R.string.raise_to_wake,
+            enabled
         )
     }
 
     private fun executeSetWakeForNotifications(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("system", "wakeup_for_keyguard_notification", if (enabled) "1" else "0"),
-            "通知亮屏已${if (enabled) "开启" else "关闭"}",
-            "通知亮屏控制失败"
+            R.string.wake_for_notifications,
+            enabled
         )
     }
 
     private fun executeSetEyeCare(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("system", "screen_paper_mode_enabled", if (enabled) "1" else "0"),
-            "纸质护眼已${if (enabled) "开启" else "关闭"}",
-            "纸质护眼控制失败"
+            R.string.eye_care_mode,
+            enabled
         )
     }
 
@@ -566,25 +629,25 @@ class AutomationExecutor(
         val rate = block.choiceParam("rate", "60")
         return systemResult(
             ops.writeSetting("secure", "user_refresh_rate", rate),
-            "刷新率已设为 ${rate}Hz",
-            "刷新率设置失败"
+            message(R.string.automation_execution_set_refresh_rate, rate),
+            settingFailure(R.string.automation_param_refresh_rate)
         )
     }
 
     private fun executeSetAdaptiveRefreshRatePro(block: AutomationBlock, enabled: Boolean): ExecutionResult {
         // mimotion_pwm_enable: 2 = 自适应 Pro, 1 = 关闭
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("secure", "mimotion_pwm_enable", if (enabled) "2" else "1"),
-            "自适应刷新率 Pro 已${if (enabled) "开启" else "关闭"}",
-            "自适应刷新率 Pro 控制失败"
+            R.string.adaptive_refresh_rate_pro,
+            enabled
         )
     }
 
     private fun executeSetAod(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("secure", "aod_mode", if (enabled) "1" else "0"),
-            "息屏显示已${if (enabled) "开启" else "关闭"}",
-            "息屏显示控制失败"
+            R.string.aod_option,
+            enabled
         )
     }
 
@@ -599,16 +662,16 @@ class AutomationExecutor(
         }
         return systemResult(
             ops.writeSetting("system", "performance_mode", mode.toString()),
-            "性能模式已设为「$modeName」",
-            "性能模式设置失败"
+            message(R.string.automation_execution_setting_value, message(R.string.performance_mode), choiceText(modeName)),
+            settingFailure(R.string.performance_mode)
         )
     }
 
     private fun executeSet5g(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.writeSetting("global", "enabled_5g_mode", if (enabled) "1" else "0"),
-            "5G 已${if (enabled) "开启" else "关闭"}",
-            "5G 控制失败"
+            R.string.automation_action_set_5g,
+            enabled
         )
     }
 
@@ -617,16 +680,16 @@ class AutomationExecutor(
         val slot = if (slotName == "SIM 2") 1 else 0
         return systemResult(
             ops.setPreferredSimSlot(slot),
-            "默认数据卡已切换为 ${if (slot == 0) "SIM 1" else "SIM 2"}",
-            "SIM 切换失败"
+            message(R.string.automation_execution_sim_switched, message(if (slot == 0) R.string.sim_slot_1 else R.string.sim_slot_2)),
+            settingFailure(R.string.preferred_sim)
         )
     }
 
     private fun executeSetMotionSicknessRelief(block: AutomationBlock, enabled: Boolean): ExecutionResult {
-        return systemResult(
+        return toggleResult(
             ops.setMotionSicknessReliefEnabled(enabled),
-            "防晕车已${if (enabled) "开启" else "关闭"}",
-            "防晕车控制失败"
+            R.string.motion_sickness_relief,
+            enabled
         )
     }
 
@@ -634,21 +697,21 @@ class AutomationExecutor(
 
     private fun executeSetMode(block: AutomationBlock): ExecutionResult {
         val modeId = block.stringParam("modeId")
-        if (modeId.isBlank()) return ExecutionResult(false, "未指定模式")
+        if (modeId.isBlank()) return ExecutionResult(false, message(R.string.automation_execution_missing_mode))
         val enabled = block.stateExpected()
         if (enabled) {
             ModeControlBridge.activateMode(context, modeId)
         } else {
             ModeControlBridge.deactivateMode(context, modeId)
         }
-        return ExecutionResult(true, "已${if (enabled) "启用" else "关闭"}模式：$modeId")
+        return ExecutionResult(true, message(if (enabled) R.string.automation_execution_mode_enabled else R.string.automation_execution_mode_disabled, modeId))
     }
 
     // ==================== 应用实现 ====================
 
     private fun executeOpenApp(block: AutomationBlock): ExecutionResult {
         val packages = block.stringParam("packages").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        if (packages.isEmpty()) return ExecutionResult(false, "未指定应用包名")
+        if (packages.isEmpty()) return ExecutionResult(false, message(R.string.automation_execution_missing_package))
         val pm = context.packageManager
         var opened = false
         for (pkg in packages) {
@@ -664,9 +727,9 @@ class AutomationExecutor(
             }
         }
         return if (opened) {
-            ExecutionResult(true, "已打开应用：${packages.joinToString()}")
+            ExecutionResult(true, message(R.string.automation_execution_opened_apps, packages.joinToString()))
         } else {
-            ExecutionResult(false, "应用启动失败（未找到启动入口）")
+            ExecutionResult(false, message(R.string.automation_execution_open_app_failed))
         }
     }
 
@@ -674,37 +737,37 @@ class AutomationExecutor(
     private fun executeSendIntent(block: AutomationBlock): ExecutionResult {
         val action = block.stringParam("action")
         val packageName = block.stringParam("packageName")
-        val intentName = block.stringParam("intentName").ifBlank { "意图" }
-        if (action.isBlank()) return ExecutionResult(false, "意图 Action 为空")
+        val intentName = block.stringParam("intentName").ifBlank { message(R.string.automation_execution_intent) }
+        if (action.isBlank()) return ExecutionResult(false, message(R.string.automation_execution_empty_intent_action))
         return try {
             val intent = Intent(action).apply {
                 if (packageName.isNotBlank()) setPackage(packageName)
             }
             // 广播不限制包名时全局发送；带包名时精确发送
             context.sendBroadcast(intent)
-            ExecutionResult(true, "已发送意图：$intentName")
+            ExecutionResult(true, message(R.string.automation_execution_intent_sent, intentName))
         } catch (e: Exception) {
-            ExecutionResult(false, "意图发送失败：${e.message}")
+            ExecutionResult(false, failureMessage(R.string.automation_execution_send_intent_failed, e))
         }
     }
 
     private fun executeSuspendApps(block: AutomationBlock): ExecutionResult {
         val packages = block.stringParam("packages").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        if (packages.isEmpty()) return ExecutionResult(false, "未指定应用包名")
+        if (packages.isEmpty()) return ExecutionResult(false, message(R.string.automation_execution_missing_package))
         return suspendOrUnsuspend(packages, true)
     }
 
     private fun executeUnsuspendApps(block: AutomationBlock): ExecutionResult {
         val packages = block.stringParam("packages").split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        if (packages.isEmpty()) return ExecutionResult(false, "未指定应用包名")
+        if (packages.isEmpty()) return ExecutionResult(false, message(R.string.automation_execution_missing_package))
         return suspendOrUnsuspend(packages, false)
     }
 
     private fun suspendOrUnsuspend(packages: List<String>, suspend: Boolean): ExecutionResult {
         return systemResult(
             ops.setAppsSuspended(packages, suspend),
-            "已${if (suspend) "暂停" else "恢复"}应用：${packages.joinToString()}",
-            "应用${if (suspend) "暂停" else "恢复"}失败"
+            message(if (suspend) R.string.automation_execution_apps_paused else R.string.automation_execution_apps_resumed, packages.joinToString()),
+            message(if (suspend) R.string.automation_execution_pause_apps_failed else R.string.automation_execution_resume_apps_failed)
         )
     }
 
@@ -713,7 +776,7 @@ class AutomationExecutor(
     private suspend fun executeIf(block: AutomationBlock, steps: StepBudget): ExecutionResult {
         // children[0] 为条件块，children[1..] 为 THEN 分支
         if (block.children.isEmpty()) {
-            return ExecutionResult(false, "如果块缺少条件")
+            return ExecutionResult(false, message(R.string.automation_execution_if_missing_condition))
         }
         val condition = block.children.first()
         val result = executeBlock(condition, steps)
@@ -721,10 +784,10 @@ class AutomationExecutor(
 
         return if (result.conditionMet == true) {
             val thenBlocks = block.children.drop(1)
-            if (thenBlocks.isEmpty()) ExecutionResult(true, "条件满足，无操作")
+            if (thenBlocks.isEmpty()) ExecutionResult(true, message(R.string.automation_execution_no_matching_actions))
             else execute(thenBlocks, steps.remaining())
         } else {
-            if (block.elseChildren.isEmpty()) ExecutionResult(true, "条件不满足，无操作")
+            if (block.elseChildren.isEmpty()) ExecutionResult(true, message(R.string.automation_execution_no_else_actions))
             else execute(block.elseChildren, steps.remaining())
         }
     }
@@ -736,25 +799,25 @@ class AutomationExecutor(
 
     private suspend fun repeatLoop(block: AutomationBlock, count: Int, steps: StepBudget): ExecutionResult {
         val children = block.children
-        if (children.isEmpty()) return ExecutionResult(true, "重复执行完成（0 次操作）")
+        if (children.isEmpty()) return ExecutionResult(true, message(R.string.automation_execution_repeat_empty))
         for (i in 1..count) {
-            if (!steps.consume()) return ExecutionResult(false, "执行步骤超过上限，已中止")
+            if (!steps.consume()) return ExecutionResult(false, message(R.string.automation_execution_step_limit))
             val result = execute(children, steps.remaining())
             if (!result.success) {
                 return ExecutionResult(
                     success = false,
-                    message = "重复执行失败（第 $i 次）：${result.message}",
+                    message = message(R.string.automation_execution_repeat_failed, i, result.message),
                     blockId = result.blockId
                 )
             }
         }
-        return ExecutionResult(true, "重复执行完成（$count 次）")
+        return ExecutionResult(true, message(R.string.automation_execution_repeat_completed, count))
     }
 
     private suspend fun executeWait(block: AutomationBlock): ExecutionResult {
         val seconds = block.intParam("seconds", 1)
         delay(seconds * 1000L)
-        return ExecutionResult(true, "等待 $seconds 秒")
+        return ExecutionResult(true, message(R.string.automation_execution_waited, seconds))
     }
 
     // ==================== 逻辑运算实现 ====================
@@ -764,10 +827,10 @@ class AutomationExecutor(
             val result = executeBlock(child, steps)
             if (!result.success) return result
             if (result.conditionMet == false) {
-                return ExecutionResult(true, "并且条件不满足", conditionMet = false)
+                return ExecutionResult(true, message(R.string.automation_execution_and_failed), conditionMet = false)
             }
         }
-        return ExecutionResult(true, "并且条件满足", conditionMet = true)
+        return ExecutionResult(true, message(R.string.automation_execution_and_matched), conditionMet = true)
     }
 
     private suspend fun executeOr(block: AutomationBlock, steps: StepBudget): ExecutionResult {
@@ -775,21 +838,21 @@ class AutomationExecutor(
             val result = executeBlock(child, steps)
             if (!result.success) return result
             if (result.conditionMet == true) {
-                return ExecutionResult(true, "或者条件满足", conditionMet = true)
+                return ExecutionResult(true, message(R.string.automation_execution_or_matched), conditionMet = true)
             }
         }
-        return ExecutionResult(true, "或者条件不满足", conditionMet = false)
+        return ExecutionResult(true, message(R.string.automation_execution_or_failed), conditionMet = false)
     }
 
     // ==================== 条件判断实现 ====================
 
-    private fun checkWifiState(block: AutomationBlock, expected: Boolean, label: String = "WiFi 状态"): ExecutionResult {
+    private fun checkWifiState(block: AutomationBlock, expected: Boolean, label: String = message(R.string.automation_action_check_wifi)): ExecutionResult {
         val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val actual = wifiManager.isWifiEnabled
         return conditionResult(label, actual, expected)
     }
 
-    private fun checkBluetoothState(block: AutomationBlock, expected: Boolean, label: String = "蓝牙状态"): ExecutionResult {
+    private fun checkBluetoothState(block: AutomationBlock, expected: Boolean, label: String = message(R.string.automation_action_check_bluetooth)): ExecutionResult {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         val actual = adapter?.isEnabled ?: false
         return conditionResult(label, actual, expected)
@@ -822,7 +885,7 @@ class AutomationExecutor(
         }
         return ExecutionResult(
             true,
-            "蓝牙触发：当前已连接 ${connectedNames.ifEmpty { "无" }}${if (met) "满足" else "不满足"}",
+            message(R.string.automation_execution_bluetooth_trigger_status, connectedNames.ifEmpty { message(R.string.automation_execution_no_devices) }, matchStatus(met)),
             conditionMet = met
         )
     }
@@ -837,7 +900,7 @@ class AutomationExecutor(
         }
     }
 
-    private fun checkBatteryLevel(block: AutomationBlock, label: String = "电量"): ExecutionResult {
+    private fun checkBatteryLevel(block: AutomationBlock): ExecutionResult {
         val operator = block.choiceParam("operator", "大于")
             .let {
                 // TriggerBattery 用「高于/低于」，CheckBatteryLevel 用「大于/小于/等于」，
@@ -853,19 +916,19 @@ class AutomationExecutor(
         val met = compareInt(actual, level, operator)
         return ExecutionResult(
             success = true,
-            message = "$label $actual% ${operator} $level%",
+            message = message(R.string.automation_execution_battery_check, actual, choiceText(operator), level),
             conditionMet = met
         )
     }
 
-    private fun checkChargingState(block: AutomationBlock, expected: Boolean, label: String = "充电状态"): ExecutionResult {
+    private fun checkChargingState(block: AutomationBlock, expected: Boolean, label: String = message(R.string.automation_action_check_charging)): ExecutionResult {
         val status = currentBatteryStatus()
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
         return conditionResult(label, charging, expected)
     }
 
-    private fun checkTimeRange(block: AutomationBlock, label: String = "当前时间"): ExecutionResult {
+    private fun checkTimeRange(block: AutomationBlock): ExecutionResult {
         val start = block.stringParam("start", "00:00")
         val end = block.stringParam("end", "23:59")
         val now = Calendar.getInstance()
@@ -893,8 +956,14 @@ class AutomationExecutor(
         val met = inTimeRange && dayOk
         return ExecutionResult(
             success = true,
-            message = "$label ${pad(now.get(Calendar.HOUR_OF_DAY))}:${pad(now.get(Calendar.MINUTE))} " +
-                    "在 $start-$end 内（$repeat）",
+            message = message(
+                R.string.automation_execution_check_time,
+                "${pad(now.get(Calendar.HOUR_OF_DAY))}:${pad(now.get(Calendar.MINUTE))}",
+                start,
+                end,
+                choiceText(repeat),
+                matchStatus(met)
+            ),
             conditionMet = met
         )
     }
@@ -918,7 +987,7 @@ class AutomationExecutor(
         }
         return ExecutionResult(
             true,
-            "WiFi 触发：当前${currentSsid ?: "未连接"}${if (met) "满足" else "不满足"}",
+            message(R.string.automation_execution_wifi_trigger_status, currentSsid ?: message(R.string.automation_choice_disconnected), matchStatus(met)),
             conditionMet = met
         )
     }
@@ -952,15 +1021,13 @@ class AutomationExecutor(
             "周末" -> isWeekend
             else -> true
         }
-        return ExecutionResult(true, "今天是${weekdayName(today)}，条件${
-            if (met) "满足" else "不满足"
-        }", conditionMet = met)
+        return ExecutionResult(true, message(R.string.automation_execution_weekday_check, weekdayName(today), matchStatus(met)), conditionMet = met)
     }
 
     private fun checkScreenState(block: AutomationBlock, expected: Boolean): ExecutionResult {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val actual = pm.isInteractive
-        return conditionResult("屏幕状态", actual, expected)
+        return conditionResult(message(R.string.automation_action_check_screen), actual, expected)
     }
 
     private fun checkAirplaneState(block: AutomationBlock, expected: Boolean): ExecutionResult {
@@ -969,33 +1036,33 @@ class AutomationExecutor(
             Settings.Global.AIRPLANE_MODE_ON,
             0
         ) == 1
-        return conditionResult("飞行模式", actual, expected)
+        return conditionResult(message(R.string.airplane_mode), actual, expected)
     }
 
     private fun checkDndState(block: AutomationBlock, expected: Boolean): ExecutionResult {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val actual = nm.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-        return conditionResult("勿扰模式", actual, expected)
+        return conditionResult(message(R.string.setting_dnd), actual, expected)
     }
 
     private fun checkSilentState(block: AutomationBlock, expected: Boolean): ExecutionResult {
         val actual = Settings.System.getInt(context.contentResolver, "silence_mode", 0) == 4
-        return conditionResult("静音模式", actual, expected)
+        return conditionResult(message(R.string.silent_mode), actual, expected)
     }
 
     private fun checkMobileDataState(block: AutomationBlock, expected: Boolean): ExecutionResult {
         val actual = Settings.Global.getInt(context.contentResolver, "mobile_data", 0) == 1
-        return conditionResult("移动数据", actual, expected)
+        return conditionResult(message(R.string.automation_action_toggle_mobile_data), actual, expected)
     }
 
     private fun checkNetworkType(block: AutomationBlock): ExecutionResult {
         val expected = block.choiceParam("type", "WiFi")
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = cm.activeNetwork ?: return ExecutionResult(
-            true, "无网络", conditionMet = (expected == "无网络")
+            true, message(R.string.automation_choice_no_network), conditionMet = (expected == "无网络")
         )
         val caps = cm.getNetworkCapabilities(network) ?: return ExecutionResult(
-            true, "无网络", conditionMet = (expected == "无网络")
+            true, message(R.string.automation_choice_no_network), conditionMet = (expected == "无网络")
         )
         val actual = when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WiFi"
@@ -1003,10 +1070,10 @@ class AutomationExecutor(
             else -> "无网络"
         }
         val met = actual == expected
-        return ExecutionResult(true, "当前网络：$actual", conditionMet = met)
+        return ExecutionResult(true, message(R.string.automation_execution_network_check, choiceText(actual)), conditionMet = met)
     }
 
-    private fun checkMusicPlaying(block: AutomationBlock, expected: Boolean, label: String = "音乐播放"): ExecutionResult {
+    private fun checkMusicPlaying(block: AutomationBlock, expected: Boolean, label: String = message(R.string.automation_action_check_music_playing)): ExecutionResult {
         val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
         val controllers = msm.getActiveSessions(null)
         val playing = controllers.any { ctrl ->
@@ -1017,11 +1084,11 @@ class AutomationExecutor(
 
     private fun checkAppForeground(block: AutomationBlock): ExecutionResult {
         val packageName = block.stringParam("package")
-        if (packageName.isBlank()) return ExecutionResult(false, "未指定应用包名")
+        if (packageName.isBlank()) return ExecutionResult(false, message(R.string.automation_execution_missing_package))
         val actual = foregroundPackage() == packageName
         return ExecutionResult(
             true,
-            "前台应用${if (actual) "是" else "不是"} $packageName",
+            message(if (actual) R.string.automation_execution_app_foreground else R.string.automation_execution_app_background, packageName),
             conditionMet = actual
         )
     }
@@ -1032,7 +1099,7 @@ class AutomationExecutor(
             Settings.System.ACCELEROMETER_ROTATION,
             0
         ) == 1
-        return conditionResult("自动旋转", actual, expected)
+        return conditionResult(message(R.string.automation_action_toggle_auto_rotate), actual, expected)
     }
 
     private fun checkHotspotState(block: AutomationBlock, expected: Boolean): ExecutionResult {
@@ -1042,12 +1109,12 @@ class AutomationExecutor(
         } catch (e: Exception) {
             false
         }
-        return conditionResult("个人热点", actual, expected)
+        return conditionResult(message(R.string.hotspot_control), actual, expected)
     }
 
     private fun checkNfcState(block: AutomationBlock, expected: Boolean): ExecutionResult {
         val actual = Settings.Secure.getInt(context.contentResolver, "nfc_on", 0) == 1
-        return conditionResult("NFC", actual, expected)
+        return conditionResult(message(R.string.automation_action_toggle_nfc), actual, expected)
     }
 
     private fun checkGpsState(block: AutomationBlock, expected: Boolean): ExecutionResult {
@@ -1056,7 +1123,7 @@ class AutomationExecutor(
             Settings.Secure.LOCATION_MODE,
             Settings.Secure.LOCATION_MODE_OFF
         ) != Settings.Secure.LOCATION_MODE_OFF
-        return conditionResult("定位", actual, expected)
+        return conditionResult(message(R.string.mode_symbol_location), actual, expected)
     }
 
     private fun checkVolumeLevel(block: AutomationBlock): ExecutionResult {
@@ -1077,7 +1144,7 @@ class AutomationExecutor(
         val met = compareInt(actualPct, level, operator)
         return ExecutionResult(
             true,
-            "$streamName 音量 $actualPct% ${operator} $level%",
+            message(R.string.automation_execution_volume_check, choiceText(streamName), actualPct, choiceText(operator), level),
             conditionMet = met
         )
     }
@@ -1090,7 +1157,7 @@ class AutomationExecutor(
         val met = compareInt(actualPct, level, operator)
         return ExecutionResult(
             true,
-            "亮度 $actualPct% ${operator} $level%",
+            message(R.string.automation_execution_brightness_check, actualPct, choiceText(operator), level),
             conditionMet = met
         )
     }
@@ -1100,13 +1167,13 @@ class AutomationExecutor(
         val lat = block.stringParam("latitude").toDoubleOrNull()
         val lng = block.stringParam("longitude").toDoubleOrNull()
         if (lat == null || lng == null) {
-            return ExecutionResult(false, "位置触发未设置有效的经纬度")
+            return ExecutionResult(false, message(R.string.automation_execution_missing_coordinates))
         }
         val radius = block.intParam("radius", 500)
         val transition = block.choiceParam("transition", "进入")
         val current = lastKnownLocation() ?: return ExecutionResult(
             true,
-            "位置未知，等待定位",
+            message(R.string.automation_execution_location_waiting),
             conditionMet = false
         )
         val results = FloatArray(1)
@@ -1115,7 +1182,13 @@ class AutomationExecutor(
         val met = if (transition == "离开") !inside else inside
         return ExecutionResult(
             true,
-            "距目标约 ${results[0].toInt()} 米（${if (inside) "围栏内" else "围栏外"}），$transition 触发${if (met) "满足" else "不满足"}",
+            message(
+                R.string.automation_execution_location_check,
+                results[0].toInt(),
+                message(if (inside) R.string.automation_execution_inside_geofence else R.string.automation_execution_outside_geofence),
+                choiceText(transition),
+                matchStatus(met)
+            ),
             conditionMet = met
         )
     }
@@ -1127,13 +1200,13 @@ class AutomationExecutor(
         val lat = block.stringParam("latitude").toDoubleOrNull()
             ?: lastKnownLocation()?.latitude ?: return ExecutionResult(
                 true,
-                "位置未知，无法计算${event}时间",
+                message(R.string.automation_execution_sun_missing_location, choiceText(event)),
                 conditionMet = false
             )
         val lng = block.stringParam("longitude").toDoubleOrNull()
             ?: lastKnownLocation()?.longitude ?: return ExecutionResult(
                 true,
-                "位置未知，无法计算${event}时间",
+                message(R.string.automation_execution_sun_missing_location, choiceText(event)),
                 conditionMet = false
             )
 
@@ -1152,7 +1225,7 @@ class AutomationExecutor(
             else -> result.sunriseMinutes
         } ?: return ExecutionResult(
             true,
-            "今日无${event}（极昼/极夜）",
+            message(R.string.automation_execution_sun_no_event, choiceText(event)),
             conditionMet = false
         )
 
@@ -1163,8 +1236,14 @@ class AutomationExecutor(
         val targetM = target.toInt() % 60
         return ExecutionResult(
             true,
-            "${event} ${pad(targetH)}:${pad(targetM)}（偏移 ${if (offset >= 0) "+" else ""}$offset 分钟），" +
-                "当前 ${pad(now.get(Calendar.HOUR_OF_DAY))}:${pad(now.get(Calendar.MINUTE))}，${if (met) "已到达" else "未到达"}",
+            message(
+                R.string.automation_execution_sun_check,
+                choiceText(event),
+                "${pad(targetH)}:${pad(targetM)}",
+                offset,
+                "${pad(now.get(Calendar.HOUR_OF_DAY))}:${pad(now.get(Calendar.MINUTE))}",
+                message(if (met) R.string.automation_execution_sun_time_reached else R.string.automation_execution_sun_time_pending)
+            ),
             conditionMet = met
         )
     }
@@ -1179,7 +1258,12 @@ class AutomationExecutor(
         val met = if (kind == "节假日") !isWorkday else isWorkday
         return ExecutionResult(
             true,
-            "今天是${if (isWorkday) "工作日" else "节假日"}，${if (met) "满足" else "不满足"}「$kind」",
+            message(
+                R.string.automation_execution_holiday_check,
+                message(if (isWorkday) R.string.holiday_kind_workday else R.string.holiday_kind_holiday),
+                choiceText(kind),
+                matchStatus(met)
+            ),
             conditionMet = met
         )
     }
@@ -1206,7 +1290,7 @@ class AutomationExecutor(
     /** TTS 朗读：等待语音引擎初始化后朗读文本，读完释放引擎。 */
     private suspend fun executeSpeak(block: AutomationBlock): ExecutionResult {
         val text = block.stringParam("text").trim()
-        if (text.isBlank()) return ExecutionResult(false, "朗读文本为空")
+        if (text.isBlank()) return ExecutionResult(false, message(R.string.automation_execution_tts_no_text))
 
         var tts: TextToSpeech? = null
         return try {
@@ -1219,18 +1303,18 @@ class AutomationExecutor(
                 }
             }
             val engine = tts
-            if (initResult == null) return ExecutionResult(false, "语音引擎初始化超时")
+            if (initResult == null) return ExecutionResult(false, message(R.string.automation_execution_tts_timeout))
             if (initResult != TextToSpeech.SUCCESS || engine == null) {
-                return ExecutionResult(false, "语音引擎初始化失败")
+                return ExecutionResult(false, message(R.string.automation_execution_tts_init_failed))
             }
             engine.language = Locale.getDefault()
             val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hypermodes_speak")
             ExecutionResult(
                 result == TextToSpeech.SUCCESS,
-                if (result == TextToSpeech.SUCCESS) "已朗读：$text" else "朗读失败"
+                if (result == TextToSpeech.SUCCESS) message(R.string.automation_execution_tts_spoken, text) else message(R.string.automation_execution_tts_failed)
             )
         } catch (e: Exception) {
-            ExecutionResult(false, "朗读失败：${e.message}")
+            ExecutionResult(false, failureMessage(R.string.automation_execution_tts_failed, e))
         } finally {
             runCatching { tts?.shutdown() }
         }
@@ -1242,7 +1326,7 @@ class AutomationExecutor(
         val met = actual == expected
         return ExecutionResult(
             success = true,
-            message = "$label${if (met) "满足" else "不满足"}条件",
+            message = message(R.string.automation_execution_condition_status, label, matchStatus(met)),
             conditionMet = met
         )
     }
@@ -1273,14 +1357,9 @@ class AutomationExecutor(
 
     private fun pad(v: Int) = v.toString().padStart(2, '0')
 
-    private fun weekdayName(day: Int): String = when (day) {
-        Calendar.MONDAY -> "周一"
-        Calendar.TUESDAY -> "周二"
-        Calendar.WEDNESDAY -> "周三"
-        Calendar.THURSDAY -> "周四"
-        Calendar.FRIDAY -> "周五"
-        Calendar.SATURDAY -> "周六"
-        else -> "周日"
+    private fun weekdayName(day: Int): String {
+        val locale = messageResources?.configuration?.locales?.get(0) ?: Locale.getDefault()
+        return DateFormatSymbols.getInstance(locale).weekdays[day]
     }
 
     private fun foregroundPackage(): String? {

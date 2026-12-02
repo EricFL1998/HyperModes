@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui.components
 
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
@@ -9,7 +10,6 @@ import androidx.compose.ui.unit.dp
 import com.banana.hypermodes.R
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -22,7 +22,8 @@ fun TriggerTypeSelectionDialog(
     onSelectSingle: () -> Unit,
     onSelectCompound: () -> Unit
 ) {
-    OverlayDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         show = show,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.select_trigger_type)

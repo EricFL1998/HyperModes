@@ -1,7 +1,10 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.runtime.*
@@ -16,13 +19,9 @@ import com.banana.hypermodes.data.Mode
 import com.banana.hypermodes.ui.components.DropdownSettingItem
 import com.banana.hypermodes.utils.RefreshRateManager
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.window.WindowListPopup
 
 @Composable
 fun DisplayOptionsScreen(
@@ -92,18 +91,15 @@ fun DisplayOptionsScreen(
         1 to stringResource(R.string.theme_dark)
     )
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.display_options),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         }
@@ -114,7 +110,7 @@ fun DisplayOptionsScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -194,22 +190,24 @@ fun DisplayOptionsScreen(
                 )
             }
 
-            // Refresh Rate (Keep existing UI as it's already a complex override)
+            // Refresh rate
             if (isRefreshRateSupported) {
                 item {
-                    RefreshRateSettingItem(
+                    DropdownSettingItem(
                         title = stringResource(R.string.refresh_rate_option),
                         subtitle = stringResource(R.string.refresh_rate_option_desc),
-                        checked = editedMode.settings.enableRefreshRate == true,
-                        onCheckedChange = { enabled ->
+                        selected = editedMode.settings.enableRefreshRate == true,
+                        onToggle = { enabled ->
                             editedMode = editedMode.copy(
                                 settings = editedMode.settings.copy(enableRefreshRate = if (enabled) true else null)
                             )
                             onSave(editedMode)
                         },
-                        value = stringResource(R.string.refresh_rate_unit, editedMode.settings.refreshRate),
-                        supportedRates = supportedRates,
-                        onRateSelect = { rate ->
+                        value = editedMode.settings.refreshRate,
+                        options = (supportedRates + editedMode.settings.refreshRate).distinct().sorted().map { rate ->
+                            rate to stringResource(R.string.refresh_rate_unit, rate)
+                        },
+                        onValueChange = { rate ->
                             editedMode = editedMode.copy(
                                 settings = editedMode.settings.copy(refreshRate = rate)
                             )
@@ -323,97 +321,7 @@ fun DisplayOptionsScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding())
-            }
-        }
-    }
-}
-
-@Composable
-fun RefreshRateSettingItem(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    value: String,
-    supportedRates: List<Int>,
-    onRateSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var showPopup by remember { mutableStateOf(false) }
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MiuixTheme.textStyles.body1
-                )
-                if (subtitle.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = subtitle,
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (checked) {
-                    Box {
-                        Row(
-                            modifier = Modifier.clickable { showPopup = true },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = value,
-                                style = MiuixTheme.textStyles.body2,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = MiuixIcons.Basic.ArrowUpDown,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            )
-                        }
-
-                        WindowListPopup(
-                            show = showPopup,
-                            popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-                            alignment = PopupPositionProvider.Align.TopEnd,
-                            onDismissRequest = { showPopup = false }
-                        ) {
-                            ListPopupColumn {
-                                supportedRates.forEachIndexed { index, rate ->
-                                    DropdownImpl(
-                                        text = stringResource(R.string.refresh_rate_unit, rate),
-                                        optionSize = supportedRates.size,
-                                        isSelected = value.startsWith(rate.toString()),
-                                        index = index,
-                                        onSelectedIndexChange = {
-                                            onRateSelect(rate)
-                                            showPopup = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                }
-                Switch(
-                    checked = checked,
-                    onCheckedChange = onCheckedChange
-                )
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }

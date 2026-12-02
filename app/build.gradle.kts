@@ -6,7 +6,11 @@ plugins {
 
 android {
     namespace = "com.banana.hypermodes"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.banana.hypermodes"
@@ -47,7 +51,6 @@ android {
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
@@ -56,9 +59,10 @@ dependencies {
     implementation(libs.libsu.core)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
-    implementation(libs.miuix.core)
     implementation(libs.miuix.ui)
-    implementation(libs.miuix.icons)
+    implementation(libs.miuix.glass)
+    implementation(libs.miuix.icons.symbol)
+    implementation(libs.miuix.preference)
     compileOnly("io.github.libxposed:api:101.0.1")
     compileOnly("io.github.libxposed:api:101.0.1:sources")
     testImplementation(libs.junit)

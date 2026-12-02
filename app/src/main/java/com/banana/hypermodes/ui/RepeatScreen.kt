@@ -1,5 +1,9 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,8 +20,8 @@ import com.banana.hypermodes.R
 import com.banana.hypermodes.data.ModeSchedule
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -75,18 +79,15 @@ fun RepeatScreen(
 
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.repeat),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         }
@@ -97,7 +98,7 @@ fun RepeatScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -174,7 +175,7 @@ fun RepeatScreen(
                             }
                         }
                         Icon(
-                            imageVector = MiuixIcons.Basic.ArrowRight,
+                            imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.onSurfaceVariantActions
                         )
@@ -183,7 +184,7 @@ fun RepeatScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding())
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
@@ -207,18 +208,15 @@ fun CustomRepeatScreen(
 
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.repeat_custom),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         }
@@ -229,7 +227,7 @@ fun CustomRepeatScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -289,7 +287,7 @@ fun CustomRepeatScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding())
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }

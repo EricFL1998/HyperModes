@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui.components
 
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -14,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.protocol.Protocol
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -53,7 +53,8 @@ fun NfcTriggerPickerDialog(
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
-    OverlayDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         title = stringResource(R.string.trigger_nfc),
         show = show,
         onDismissRequest = onDismissRequest

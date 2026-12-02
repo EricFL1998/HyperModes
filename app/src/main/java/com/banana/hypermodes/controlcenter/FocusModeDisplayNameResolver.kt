@@ -8,7 +8,7 @@ internal class FocusModeDisplayNameResolver(
     private val packageName: String
 ) {
     fun resolve(mode: ModeConfig): String {
-        if (mode.name.isBlank()) return "Focus mode"
+        if (mode.name.isBlank()) return resolveStringByName("focus_card_fallback") ?: "Focus mode"
         val mapping = builtInMappings[mode.id] ?: return mode.name
         return if (mode.name in mapping.defaultNames) {
             resolveStringByName(mapping.resourceEntryName) ?: mode.name

@@ -1,0 +1,22 @@
+<resources>
+    <string name="ai_key_current_selection">Currently selected</string>
+    <string name="ai_key_current_selection_with_description">%1$s · Currently selected</string>
+    <string name="bluetooth_unknown_device">Unknown device</string>
+    <string name="intent_package_details">Package name: %1$s</string>
+    <string name="remove_trigger">Remove trigger</string>
+    <string name="trigger_summary">%1$s %2$s · %3$s</string>
+    <string name="trigger_time_range">%1$s – %2$s</string>
+
+    <string name="polaris_probe_title">Polaris Capability Probe</string>
+    <string name="polaris_probe_geofencing">Polaris Geofencing Probe</string>
+    <string name="polaris_probe_description">Check whether Xiaomi’s Polaris geofencing service is available to apps outside Security Center.</string>
+    <string name="polaris_probe_requirements">Requirements\n• Active LSPosed module\n• Installed system_server hook\n• HyperOS device with Security Center</string>
+    <string name="polaris_probe_running">Probing…</string>
+    <string name="polaris_probe_run">Run probe</string>
+    <string name="polaris_probe_result">Probe result</string>
+    <string name="polaris_report_body">Polaris Geofencing Capability Report\n\n%1$s</string>
+    <string name="polaris_report_supported">✓ Supported\nMessage: %1$s\n\nLocation triggers may proceed to implementation.\n1. Implement the location trigger interface.\n2. Add geofence registration.\n3. Test geofence activation on the device.</string>
+    <string name="polaris_report_unsupported">✗ Unsupported\nResult type: %1$s%2$s\nMessage: %3$s\n\nPolaris is unavailable to apps outside Security Center. Mark location triggers as unsupported, document the device or ROM incompatibility, and consider other location APIs if needed.</string>
+    <string name="polaris_report_failure">\nFailure reason: %1$s</string>
+    <string name="polaris_report_error">⚠ Probe error\nMessage: %1$s\n\nSupport status could not be determined.\n1. Verify that the LSPosed module is active.\n2. Check the system_server hook installation.\n3. Review system_server logs for bridge errors.\n4. Restart the module and retry.</string>
+</resources>

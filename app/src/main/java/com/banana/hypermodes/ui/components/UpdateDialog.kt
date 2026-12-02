@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui.components
 
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
@@ -18,7 +19,6 @@ import com.banana.hypermodes.utils.UpdateInfo
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.foundation.clickable
@@ -28,20 +28,24 @@ fun UpdateDialog(
     show: Boolean,
     currentVersion: String,
     updateInfo: UpdateInfo,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDismissFinished: () -> Unit
 ) {
     val context = LocalContext.current
 
-    WindowBottomSheet(
+    GlassBottomSheet(
+        backdrop = LocalPageBackdrop.current,
         show = show,
         onDismissRequest = onDismiss,
+        onDismissFinished = onDismissFinished,
         title = stringResource(R.string.new_version_found)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp)
         ) {
             Column(
                 modifier = Modifier

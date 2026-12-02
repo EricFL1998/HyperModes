@@ -1,5 +1,9 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.bluetooth.BluetoothManager
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
@@ -19,8 +23,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.banana.hypermodes.R
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -39,6 +41,7 @@ fun BluetoothPickerScreen(
     val context = LocalContext.current
     val bluetoothManager = remember { context.getSystemService(BluetoothManager::class.java) }
     val adapter = bluetoothManager?.adapter
+    val unknownDeviceName = stringResource(R.string.bluetooth_unknown_device)
 
     var devices by remember { mutableStateOf<List<BluetoothDeviceEntry>?>(null) }
     var query by remember { mutableStateOf("") }
@@ -58,11 +61,11 @@ fun BluetoothPickerScreen(
         }
     }
 
-    LaunchedEffect(permissionVersion) {
+    LaunchedEffect(permissionVersion, unknownDeviceName) {
         val list = mutableListOf<BluetoothDeviceEntry>()
         try {
             adapter?.bondedDevices?.forEach { device ->
-                list.add(BluetoothDeviceEntry(device.name ?: "Unknown Device", device.address))
+                list.add(BluetoothDeviceEntry(device.name ?: unknownDeviceName, device.address))
             }
         } catch (e: SecurityException) {
             // Permission missing
@@ -72,18 +75,15 @@ fun BluetoothPickerScreen(
 
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.trigger_bluetooth),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         }
@@ -94,7 +94,7 @@ fun BluetoothPickerScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -175,7 +175,7 @@ fun BluetoothPickerScreen(
             }
             
             item {
-                Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding())
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }

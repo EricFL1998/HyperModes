@@ -1,5 +1,9 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,8 +18,6 @@ import com.banana.hypermodes.data.Mode
 import com.banana.hypermodes.ui.components.DropdownSettingItem
 import android.telephony.SubscriptionManager
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
@@ -26,6 +28,7 @@ fun DeviceControlScreen(
     onSave: (Mode) -> Unit
 ) {
     val context = LocalContext.current
+    val airplaneModeConflict = stringResource(R.string.airplane_mode_conflict)
     var editedMode by remember { mutableStateOf(mode) }
     var validationError by remember { mutableStateOf<String?>(null) }
     // Active SIM slots, e.g. [0] or [0,1]. Null = query pending.
@@ -88,7 +91,7 @@ fun DeviceControlScreen(
         // Check airplane mode conflicts
         if (settings.airplaneMode == true) {
             if (settings.enableWifi == true || settings.enableBluetooth == true || settings.enable5g == true) {
-                validationError = context.getString(R.string.airplane_mode_conflict)
+                validationError = airplaneModeConflict
                 return
             }
         }
@@ -98,18 +101,15 @@ fun DeviceControlScreen(
         onSave(newMode)
     }
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.device_control),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         }
@@ -120,7 +120,7 @@ fun DeviceControlScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -368,7 +368,7 @@ fun DeviceControlScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding())
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }

@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui.components
 
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,8 +14,8 @@ import com.banana.hypermodes.data.ImportedIntentStore
 import com.banana.hypermodes.data.ModeTrigger
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Close
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -37,7 +38,8 @@ fun CompoundTriggerEditDialog(
     LaunchedEffect(initialTriggers) {
         triggers = initialTriggers
     }
-    OverlayDialog(
+    GlassDialog(
+        backdrop = LocalPageBackdrop.current,
         show = show,
         onDismissRequest = onDismissRequest,
         title = stringResource(R.string.compound_trigger)
@@ -126,8 +128,8 @@ private fun TriggerItemCard(
                 modifier = Modifier.size(36.dp)
             ) {
                 Icon(
-                    imageVector = MiuixIcons.Basic.Close,
-                    contentDescription = "Remove"
+                    imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                    contentDescription = stringResource(R.string.remove_trigger)
                 )
             }
         }
@@ -140,16 +142,17 @@ private fun TriggerItemCard(
 private fun getTriggerDescription(trigger: ModeTrigger): String {
     val context = LocalContext.current
     val importedConfigs = remember { ImportedIntentStore.loadAll(context) }
+    val separator = stringResource(R.string.list_separator)
     
     return when (trigger) {
         is ModeTrigger.Time -> {
             val start = "%02d:%02d".format(trigger.schedule.startHour, trigger.schedule.startMinute)
             val end = "%02d:%02d".format(trigger.schedule.endHour, trigger.schedule.endMinute)
-            "$start - $end"
+            stringResource(R.string.trigger_time_range, start, end)
         }
         is ModeTrigger.App -> {
             val pm = context.packageManager
-            trigger.packageNames.joinToString(", ") { packageName ->
+            trigger.packageNames.joinToString(separator) { packageName ->
                 try {
                     val appInfo = pm.getApplicationInfo(packageName, 0)
                     pm.getApplicationLabel(appInfo).toString()
@@ -158,12 +161,12 @@ private fun getTriggerDescription(trigger: ModeTrigger): String {
                 }
             }
         }
-        is ModeTrigger.Wifi -> trigger.ssids.joinToString(", ")
+        is ModeTrigger.Wifi -> trigger.ssids.joinToString(separator)
         is ModeTrigger.Bluetooth -> {
-            if (trigger.matchAnyCarAudio) "Any car audio"
+            if (trigger.matchAnyCarAudio) stringResource(R.string.any_car_bluetooth)
             else {
                 val bluetoothAdapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
-                trigger.deviceAddresses.joinToString(", ") { address ->
+                trigger.deviceAddresses.joinToString(separator) { address ->
                     try {
                         bluetoothAdapter?.getRemoteDevice(address)?.name ?: address
                     } catch (e: Exception) {
@@ -172,8 +175,8 @@ private fun getTriggerDescription(trigger: ModeTrigger): String {
                 }
             }
         }
-        is ModeTrigger.Music -> "Playing music"
-        is ModeTrigger.Location -> trigger.target.addressName ?: "Location"
+        is ModeTrigger.Music -> stringResource(R.string.trigger_on_music)
+        is ModeTrigger.Location -> trigger.target.addressName ?: stringResource(R.string.trigger_location)
         is ModeTrigger.Intent -> {
             importedConfigs.firstNotNullOfOrNull { config ->
                 if (config.packageName == trigger.packageName) {
@@ -181,7 +184,7 @@ private fun getTriggerDescription(trigger: ModeTrigger): String {
                         action.intents.any { it == trigger.activateAction || it == trigger.deactivateAction }
                     }?.name
                 } else null
-            } ?: (trigger.activateAction ?: "Intent")
+            } ?: (trigger.activateAction ?: stringResource(R.string.trigger_intent))
         }
         is ModeTrigger.Battery -> when (trigger.operator) {
             "above" -> stringResource(R.string.trigger_on_battery_above, trigger.threshold)

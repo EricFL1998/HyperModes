@@ -1,5 +1,16 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassOverflowButton
+import com.banana.hypermodes.ui.components.GlassOverflowMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,6 +22,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -18,13 +30,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.automation.SavedAutomation
 import com.banana.hypermodes.automation.AutomationStore
@@ -33,19 +47,13 @@ import com.banana.hypermodes.data.ImportedIntentStore
 import com.banana.hypermodes.data.IntentAction
 import com.banana.hypermodes.data.IntentConfig
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.Switch
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.More
-import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.icon.symbol.Play
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
-import top.yukonga.miuix.kmp.window.WindowListPopup
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +61,8 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.aspectRatio
@@ -61,15 +70,13 @@ import androidx.compose.foundation.layout.aspectRatio
 @Composable
 fun AutomationsScreen(
     onBack: () -> Unit,
-    showBackButton: Boolean = false,
-    showFab: Boolean = true,
-    useFloatingLayout: Boolean = false,
-    onCreateAutomation: () -> Unit = {},
+    bottomBarPadding: Dp,
     onEditAutomation: (SavedAutomation) -> Unit = {},
     refreshTrigger: Int = 0,
     onRefreshNeeded: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scrollBehavior = MiuixScrollBehavior()
     val executor = remember { AutomationExecutor(context) }
     val coroutineScope = rememberCoroutineScope()
@@ -80,6 +87,7 @@ fun AutomationsScreen(
 
     // Overflow menu (⋮): import intent configs / view imported intents / import automation
     var showOverflowMenu by remember { mutableStateOf(false) }
+    val overflowAnchor = rememberGlassPopupAnchor()
     var importedConfigs by remember { mutableStateOf(ImportedIntentStore.loadAll(context)) }
     var showImportedIntentsDialog by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<IntentConfig?>(null) }
@@ -147,190 +155,132 @@ fun AutomationsScreen(
         automations = AutomationStore.load(context)
     }
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.automations),
                 scrollBehavior = scrollBehavior,
-                navigationIcon = if (showBackButton) {
-                    {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = stringResource(R.string.back)
-                            )
-                        }
-                    }
-                } else {
-                    { }
+                navigationIcon = {
+                    GlassBackButton(onClick = onBack)
                 },
                 actions = {
-                    IconButton(onClick = { showOverflowMenu = true }) {
-                        Icon(
-                            imageVector = MiuixIcons.More,
-                            contentDescription = null
-                        )
-                    }
-                    WindowListPopup(
-                        show = showOverflowMenu,
-                        popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-                        alignment = PopupPositionProvider.Align.TopEnd,
-                        onDismissRequest = { showOverflowMenu = false }
-                    ) {
-                        ListPopupColumn {
-                            DropdownImpl(
-                                text = stringResource(R.string.import_intent_config),
-                                optionSize = 3,
-                                isSelected = false,
-                                index = 0,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    filePickerLauncher.launch(arrayOf("application/json"))
-                                }
-                            )
-                            DropdownImpl(
-                                text = stringResource(R.string.view_imported_intents),
-                                optionSize = 3,
-                                isSelected = false,
-                                index = 1,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    importedConfigs = ImportedIntentStore.loadAll(context)
-                                    showImportedIntentsDialog = true
-                                }
-                            )
-                            DropdownImpl(
-                                text = stringResource(R.string.import_automation),
-                                optionSize = 3,
-                                isSelected = false,
-                                index = 2,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    automationImportLauncher.launch(arrayOf("application/json"))
-                                }
-                            )
-                        }
-                    }
+                    GlassOverflowButton(overflowAnchor, onClick = { showOverflowMenu = true })
                 }
             )
         },
-        floatingActionButton = if (showFab) {
-            {
-                FloatingActionButton(
-                    onClick = onCreateAutomation
-                ) {
-                    Text(
-                        text = "+",
-                        fontSize = 32.sp,
-                        color = MiuixTheme.colorScheme.onPrimary
-                    )
-                }
+        overlay = {
+            GlassOverflowMenu(overflowAnchor, showOverflowMenu, onDismiss = { showOverflowMenu = false }) {
+                GlassPopupItem(
+                    text = stringResource(R.string.import_intent_config),
+                    onClick = {
+                    showOverflowMenu = false
+                    filePickerLauncher.launch(arrayOf("application/json"))
+                    }
+                )
+                GlassPopupItem(
+                    text = stringResource(R.string.view_imported_intents),
+                    onClick = {
+                    showOverflowMenu = false
+                    importedConfigs = ImportedIntentStore.loadAll(context)
+                    showImportedIntentsDialog = true
+                    }
+                )
+                GlassPopupItem(
+                    text = stringResource(R.string.import_automation),
+                    onClick = {
+                    showOverflowMenu = false
+                    automationImportLauncher.launch(arrayOf("application/json"))
+                    }
+                )
             }
-        } else {
-            { }
         }
     ) { padding ->
+        val bottomPadding = maxOf(bottomBarPadding, padding.calculateBottomPadding()) + 12.dp
         if (automations.isEmpty()) {
-            // Empty state
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
+                modifier = Modifier.fillMaxSize().padding(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = padding.calculateTopPadding(),
+                    bottom = bottomPadding
+                ),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "🤖",
-                        fontSize = 64.sp
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
                         text = stringResource(R.string.automations_empty_title),
-                        style = MiuixTheme.textStyles.headline1,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        style = MiuixTheme.textStyles.title3,
+                        textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = stringResource(R.string.automations_empty_subtitle),
                         style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
         } else {
-            Column(
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(160.dp),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = padding.calculateTopPadding())
+                    .scrollEndHaptic()
+                    .overScrollVertical()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = padding.calculateTopPadding(),
+                    bottom = bottomPadding
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Description text - 和模式列表一样
-                Text(
-                    text = stringResource(R.string.automations_empty_desc),
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp)
-                )
-                
-                // Top spacer - 和模式列表一样
-                Spacer(modifier = Modifier.height(12.dp))
-                
-                // Grid layout - 2 columns like modes list
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .scrollEndHaptic()
-                        .overScrollVertical()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
-                        bottom = if (useFloatingLayout) {
-                            88.dp
-                        } else {
-                            88.dp
-                        }
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(automations) { automation ->
-                        AutomationCard(
-                            automation = automation,
-                            onClick = { onEditAutomation(automation) },
-                            onRun = {
-                                coroutineScope.launch {
-                                    val result = executor.execute(automation.blocks)
-                                    Toast.makeText(
-                                        context,
-                                        if (result.success) "✅ ${result.message}"
-                                        else "❌ ${result.message}",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            },
-                            onLongPress = {
-                                menuAutomation = automation
-                                showDeleteConfirm = true
-                            },
-                            onToggle = { enabled ->
-                                val updated = automation.copy(enabled = enabled)
-                                AutomationStore.update(context, updated)
-                                automations = AutomationStore.load(context)
-                                onRefreshNeeded()
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        text = stringResource(R.string.automations_empty_desc),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                    )
+                }
+                items(automations) { automation ->
+                    AutomationCard(
+                        automation = automation,
+                        onClick = { onEditAutomation(automation) },
+                        onRun = {
+                            coroutineScope.launch {
+                                val result = executor.execute(automation.blocks)
+                                Toast.makeText(
+                                    context,
+                                    resources.getString(
+                                        if (result.success) R.string.automation_result_success
+                                        else R.string.automation_result_failure,
+                                        result.message
+                                    ),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
-                        )
-                    }
+                        },
+                        onLongPress = {
+                            menuAutomation = automation
+                            showDeleteConfirm = true
+                        }
+                    )
                 }
             }
         }
-        
+
         // Delete confirmation dialog for automations
         menuAutomation?.let { automation ->
-            top.yukonga.miuix.kmp.overlay.OverlayDialog(
+            GlassDialog(
+                backdrop = LocalPageBackdrop.current,
                 show = showDeleteConfirm,
                 onDismissRequest = { showDeleteConfirm = false }
             ) {
@@ -379,7 +329,8 @@ fun AutomationsScreen(
 
         // Import intent config confirmation dialog
         if (showImportConfirm && pendingImport != null) {
-            OverlayDialog(
+            GlassDialog(
+                backdrop = LocalPageBackdrop.current,
                 show = showImportConfirm,
                 onDismissRequest = { showImportConfirm = false }
             ) {
@@ -439,7 +390,8 @@ fun AutomationsScreen(
 
         // Import automation confirmation dialog
         if (showAutomationImportConfirm && pendingAutomationImport != null) {
-            OverlayDialog(
+            GlassDialog(
+                backdrop = LocalPageBackdrop.current,
                 show = showAutomationImportConfirm,
                 onDismissRequest = { showAutomationImportConfirm = false }
             ) {
@@ -497,7 +449,8 @@ fun AutomationsScreen(
 
         // View imported intents dialog (app name + intent names only)
         if (showImportedIntentsDialog) {
-            OverlayDialog(
+            GlassDialog(
+                backdrop = LocalPageBackdrop.current,
                 show = showImportedIntentsDialog,
                 onDismissRequest = { showImportedIntentsDialog = false },
                 title = stringResource(R.string.imported_intents_title)
@@ -595,7 +548,8 @@ fun AutomationsScreen(
                     // 删除单个意图确认
                     if (showIntentDeleteConfirm && pendingDeleteIntent != null) {
                         val (config, action) = pendingDeleteIntent!!
-                        OverlayDialog(
+                        GlassDialog(
+                            backdrop = LocalPageBackdrop.current,
                             show = showIntentDeleteConfirm,
                             onDismissRequest = { showIntentDeleteConfirm = false }
                         ) {
@@ -648,7 +602,8 @@ fun AutomationsScreen(
                     // 删除整个 app 类别确认
                     if (showAppDeleteConfirm && pendingDeleteApp != null) {
                         val config = pendingDeleteApp!!
-                        OverlayDialog(
+                        GlassDialog(
+                            backdrop = LocalPageBackdrop.current,
                             show = showAppDeleteConfirm,
                             onDismissRequest = { showAppDeleteConfirm = false }
                         ) {
@@ -703,51 +658,33 @@ fun AutomationsScreen(
 private fun AutomationCard(
     automation: SavedAutomation,
     onClick: () -> Unit,
-    onLongPress: () -> Unit = {},
-    onToggle: (Boolean) -> Unit,
-    onRun: () -> Unit = {}
+    onLongPress: () -> Unit,
+    onRun: () -> Unit
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(96.dp),
-        insideMargin = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
-        cornerRadius = 36.dp,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+        insideMargin = PaddingValues(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
         onClick = onClick,
         onLongPress = onLongPress
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                // 图标在名称上面
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = automation.icon,
                     style = MiuixTheme.textStyles.headline2,
-                    modifier = Modifier.padding(bottom = 2.dp)
+                    modifier = Modifier.clearAndSetSemantics { }
                 )
-                Text(
-                    text = automation.name,
-                    style = MiuixTheme.textStyles.headline1,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                )
+                Text(text = automation.name, style = MiuixTheme.textStyles.body1)
             }
-            // 最右侧运行按钮
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f))
-                    .clickable(onClick = onRun),
-                contentAlignment = Alignment.Center
-            ) {
+            IconButton(onClick = onRun, modifier = Modifier.size(48.dp)) {
                 Icon(
-                    imageVector = MiuixIcons.Play,
-                    contentDescription = stringResource(R.string.action_run),
-                    tint = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+                    imageVector = MiuixIcons.Symbol.Play.toImageVector(),
+                    contentDescription = stringResource(R.string.run_named_automation, automation.name),
+                    tint = MiuixTheme.colorScheme.primary
                 )
             }
         }
@@ -765,26 +702,29 @@ val AUTOMATION_ICON_CHOICES = listOf(
 @Composable
 fun CreateAutomationDialog(
     show: Boolean,
-    initialName: String = "",
+    initialName: String? = null,
     initialIcon: String = "🤖",
     onDismissRequest: () -> Unit,
+    onDismissFinished: (() -> Unit)? = null,
     onDone: (name: String, icon: String) -> Unit
 ) {
-    val context = LocalContext.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     
-    var name by remember(show) { mutableStateOf(initialName) }
+    val nameState = remember(show, initialName) { TextFieldState(initialName.orEmpty()) }
     var icon by remember(show) { mutableStateOf(initialIcon) }
 
-    WindowBottomSheet(
+    GlassBottomSheet(
+        backdrop = LocalPageBackdrop.current,
         show = show,
         onDismissRequest = onDismissRequest,
-        title = stringResource(R.string.create_automation)
+        onDismissFinished = onDismissFinished,
+        title = stringResource(if (initialName == null) R.string.create_automation else R.string.rename)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
+                .navigationBarsPadding()
         ) {
             androidx.compose.foundation.lazy.LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -811,33 +751,14 @@ fun CreateAutomationDialog(
                     }
                 }
 
-                // Name field
                 item {
-                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        SmallTitle(
-                            text = stringResource(R.string.automation_name),
-                            modifier = Modifier.padding(bottom = 12.dp),
-                            insideMargin = PaddingValues(0.dp)
-                        )
-                    }
-                }
-                item {
-                    TextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 5.dp)
-                            .padding(bottom = 24.dp),
-                        label = stringResource(R.string.new_automation),
-                        useLabelAsPlaceholder = true,
-                        singleLine = true,
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onDone = { focusManager.clearFocus() }
-                        )
+                    GlassTextField(
+                        state = nameState,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
+                        label = stringResource(R.string.automation_name),
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        onKeyboardAction = { focusManager.clearFocus() }
                     )
                 }
 
@@ -888,11 +809,11 @@ fun CreateAutomationDialog(
                 }
             }
 
-            // 完成 button at bottom
+            val defaultName = stringResource(R.string.new_automation)
             TextButton(
                 text = stringResource(R.string.done),
                 onClick = {
-                    val finalName = name.ifBlank { "新建自动化" }
+                    val finalName = nameState.text.toString().ifBlank { defaultName }
                     onDone(finalName, icon)
                 },
                 modifier = Modifier

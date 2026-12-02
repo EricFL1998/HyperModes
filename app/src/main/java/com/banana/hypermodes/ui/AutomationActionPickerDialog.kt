@@ -1,5 +1,7 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -34,6 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.automation.AutomationCatalog
+import com.banana.hypermodes.automation.localizedDescription
+import com.banana.hypermodes.automation.localizedLabel
+import com.banana.hypermodes.automation.localizedName
+import com.banana.hypermodes.automation.matchesQuery
+import com.banana.hypermodes.automation.toAutomationAction
 import com.banana.hypermodes.data.ImportedIntentStore
 import com.banana.hypermodes.data.IntentConfig
 import top.yukonga.miuix.kmp.basic.Card
@@ -41,7 +49,6 @@ import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.SearchBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.window.WindowBottomSheet
 
 /**
  * 自动化操作项数据类
@@ -99,13 +106,15 @@ fun AutomationActionDialog(
     // 已导入的意图：app 名作为类别，每个 IntentAction 作为一个操作。
     // 用进程级缓存，避免每次弹窗/重组都重新读 SharedPreferences。
     val context = LocalContext.current
+    val resources = LocalResources.current
     val importedConfigs = remember { ImportedIntentStore.loadAllCached(context) }
 
     /** 根据 id 判断当前选中项是否为某个意图类别。 */
     fun isIntentCategorySelected(packageName: String): Boolean =
         selectedCategory == packageName
 
-    WindowBottomSheet(
+    GlassBottomSheet(
+        backdrop = LocalPageBackdrop.current,
         show = show,
         onDismissRequest = onDismiss,
         title = stringResource(R.string.select_action),
@@ -151,7 +160,7 @@ fun AutomationActionDialog(
                 }
                 items(availableCategories, key = { it.name }) { category ->
                     CategoryChip(
-                        label = category.label,
+                        label = category.localizedLabel(resources),
                         selected = selectedCategory == category,
                         onClick = { selectedCategory = category }
                     )
@@ -169,15 +178,7 @@ fun AutomationActionDialog(
             val allActions = AutomationCatalog.visibleEntries
                 .filter { categories == null || it.category in categories }
                 .filter { selectedCategory == null || selectedCategory is AutomationCatalog.Category && it.category == selectedCategory }
-                .map { entry ->
-                    AutomationAction(
-                        id = entry.id,
-                        name = entry.name,
-                        icon = entry.icon,
-                        iconColor = entry.iconColor,
-                        description = entry.description
-                    )
-                }
+                .map { it.toAutomationAction() }
             // 已导入意图操作：按 app 名分组，每个 IntentAction 一个操作
             val intentActions: List<Pair<IntentConfig, List<AutomationAction>>> = importedConfigs
                 .filter { config -> selectedCategory == null || selectedCategory == config.packageName }
@@ -189,35 +190,23 @@ fun AutomationActionDialog(
                             name = action.name,
                             icon = "📨",
                             iconColor = Color(0xFF5856D6),
-                            description = "向 ${config.appName} 发送广播 ${action.name}",
+                            description = resources.getString(
+                                R.string.automation_send_broadcast_desc,
+                                config.appName,
+                                action.name
+                            ),
                             intentPackage = config.packageName,
                             intentName = action.name,
                             intentAction = action.intents.firstOrNull()
                         )
                     }
                 }
-            val filteredActions = remember(searchQuery, allActions) {
-                if (searchQuery.isBlank()) {
-                    allActions
-                } else {
-                    allActions.filter { action ->
-                        action.name.contains(searchQuery, ignoreCase = true) ||
-                                action.description.contains(searchQuery, ignoreCase = true)
-                    }
-                }
-            }
-            val filteredIntentActions = remember(searchQuery, intentActions) {
-                intentActions.map { (config, actions) ->
-                    config to if (searchQuery.isBlank()) {
-                        actions
-                    } else {
-                        actions.filter { action ->
-                            action.name.contains(searchQuery, ignoreCase = true) ||
-                                    action.description.contains(searchQuery, ignoreCase = true)
-                        }
-                    }
-                }.filter { it.second.isNotEmpty() }
-            }
+            val filteredActions = if (searchQuery.isBlank()) allActions
+            else allActions.filter { it.matchesQuery(resources, searchQuery) }
+            val filteredIntentActions = intentActions.map { (config, actions) ->
+                config to if (searchQuery.isBlank()) actions
+                else actions.filter { it.matchesQuery(resources, searchQuery) }
+            }.filter { it.second.isNotEmpty() }
 
             LazyColumn(
                 modifier = Modifier
@@ -233,7 +222,7 @@ fun AutomationActionDialog(
                             .forEach { (category, entries) ->
                                 item(key = "header-${category.name}") {
                                     Text(
-                                        text = category.label,
+                                        text = category.localizedLabel(resources),
                                         style = MiuixTheme.textStyles.headline1.copy(fontWeight = FontWeight.Bold),
                                         modifier = Modifier.padding(
                                             start = 20.dp,
@@ -242,15 +231,7 @@ fun AutomationActionDialog(
                                         )
                                     )
                                 }
-                                items(entries.map { entry ->
-                                    AutomationAction(
-                                        id = entry.id,
-                                        name = entry.name,
-                                        icon = entry.icon,
-                                        iconColor = entry.iconColor,
-                                        description = entry.description
-                                    )
-                                }, key = { it.id }) { action ->
+                                items(entries.map { it.toAutomationAction() }, key = { it.id }) { action ->
                                     ActionOptionCard(
                                         action = action,
                                         onClick = {
@@ -343,6 +324,8 @@ private fun ActionOptionCard(
     action: AutomationAction,
     onClick: () -> Unit
 ) {
+    val resources = LocalResources.current
+    val description = action.localizedDescription(resources)
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -366,13 +349,13 @@ private fun ActionOptionCard(
             // 双行文字
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = action.name,
+                    text = action.localizedName(resources),
                     style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.SemiBold)
                 )
-                if (action.description.isNotEmpty()) {
+                if (description.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "“${action.description}”",
+                        text = description,
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )

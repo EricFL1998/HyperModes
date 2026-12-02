@@ -21,7 +21,8 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.Close
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -66,16 +67,26 @@ fun TriggerGroupCard(
                     is ModeTriggerGroup.Single -> {
                         // Single line display: icon + title + description
                         Text(
-                            text = getTriggerTypeIcon(group.trigger) + " " + getTriggerTitle(group.trigger) + " · " + getTriggerDescription(group.trigger),
+                            text = stringResource(
+                                R.string.trigger_summary,
+                                getTriggerTypeIcon(group.trigger),
+                                getTriggerTitle(group.trigger),
+                                getTriggerDescription(group.trigger)
+                            ),
                             style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f)
                         )
                     }
                     is ModeTriggerGroup.Compound -> {
                         Column(modifier = Modifier.weight(1f)) {
-                            group.triggers.forEachIndexed { index, trigger ->
+                            group.triggers.forEach { trigger ->
                                 Text(
-                                    text = getTriggerTypeIcon(trigger) + " " + getTriggerTitle(trigger) + " · " + getTriggerDescription(trigger),
+                                    text = stringResource(
+                                        R.string.trigger_summary,
+                                        getTriggerTypeIcon(trigger),
+                                        getTriggerTitle(trigger),
+                                        getTriggerDescription(trigger)
+                                    ),
                                     style = MiuixTheme.textStyles.body2
                                 )
                             }
@@ -88,8 +99,8 @@ fun TriggerGroupCard(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Basic.Close,
-                        contentDescription = "Remove",
+                        imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                        contentDescription = stringResource(R.string.remove_trigger),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantActions
                     )
                 }
@@ -134,11 +145,16 @@ private fun getTriggerTitle(trigger: ModeTrigger): String {
 private fun getTriggerDescription(trigger: ModeTrigger): String {
     val context = LocalContext.current
     val importedConfigs = remember { ImportedIntentStore.loadAll(context) }
+    val separator = stringResource(R.string.list_separator)
     return when (trigger) {
-        is ModeTrigger.Time -> "${trigger.schedule.startHour}:${String.format("%02d", trigger.schedule.startMinute)} - ${trigger.schedule.endHour}:${String.format("%02d", trigger.schedule.endMinute)}"
+        is ModeTrigger.Time -> {
+            val start = "%d:%02d".format(trigger.schedule.startHour, trigger.schedule.startMinute)
+            val end = "%d:%02d".format(trigger.schedule.endHour, trigger.schedule.endMinute)
+            stringResource(R.string.trigger_time_range, start, end)
+        }
         is ModeTrigger.App -> {
             val pm = context.packageManager
-            trigger.packageNames.joinToString(", ") { packageName ->
+            trigger.packageNames.joinToString(separator) { packageName ->
                 try {
                     val appInfo = pm.getApplicationInfo(packageName, 0)
                     pm.getApplicationLabel(appInfo).toString()
@@ -147,12 +163,12 @@ private fun getTriggerDescription(trigger: ModeTrigger): String {
                 }
             }.take(50)
         }
-        is ModeTrigger.Wifi -> trigger.ssids.joinToString(", ")
+        is ModeTrigger.Wifi -> trigger.ssids.joinToString(separator)
         is ModeTrigger.Bluetooth -> {
             if (trigger.matchAnyCarAudio) stringResource(R.string.any_car_bluetooth)
             else {
                 val bluetoothAdapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
-                trigger.deviceAddresses.joinToString(", ") { address ->
+                trigger.deviceAddresses.joinToString(separator) { address ->
                     try {
                         bluetoothAdapter?.getRemoteDevice(address)?.name ?: address
                     } catch (e: Exception) {

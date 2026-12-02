@@ -12,7 +12,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [37])
 class ModeStoreTest {
 
     private val context: Context = RuntimeEnvironment.getApplication()
@@ -57,5 +57,17 @@ class ModeStoreTest {
         assertEquals("bedtime", parsed.lastModeId)
         assertEquals(42L, parsed.dismissedModes["custom_old"])
         assertEquals("custom_work", parsed.modes.single().id)
+    }
+
+    @Test
+    fun `save and load preserve existing and Miuix mode icon keys`() {
+        val existing = workMode()
+        val camera = existing.copy(id = "custom_camera", name = "Camera", icon = "miuix:camera")
+
+        ModeStore.save(context, listOf(existing, camera))
+
+        val restored = ModeStore.load(context) { emptyList() }
+        assertEquals(listOf(existing.icon, camera.icon), restored.map { it.icon })
+        assertEquals("ic_stat_movie", restored.last().statusIcon)
     }
 }

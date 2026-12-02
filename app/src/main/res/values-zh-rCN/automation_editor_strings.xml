@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 普通触发行用后缀，意图触发行还包括前缀。 -->
+    <string name="editor_when_prefix"></string>
+    <string name="editor_intent_when_prefix">当</string>
+    <string name="editor_when_suffix">时</string>
+    <string name="editor_when_intent">当 %1$s 时</string>
+
+    <string name="editor_any_wifi">全部 Wi-Fi</string>
+    <string name="editor_any_bluetooth">全部蓝牙设备</string>
+    <string name="editor_drop_intent">拖入意图</string>
+    <string name="editor_unnamed_intent">未命名意图</string>
+    <string name="editor_not_set">未设置</string>
+    <string name="editor_percentage">%1$d%%</string>
+    <string name="editor_export_filename">自动化</string>
+
+    <plurals name="editor_selected_apps">
+        <item quantity="other">已选 %1$d 个应用</item>
+    </plurals>
+</resources>

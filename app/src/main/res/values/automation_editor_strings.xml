@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Trigger rows place the condition between the prefix and suffix. -->
+    <string name="editor_when_prefix">When</string>
+    <string name="editor_intent_when_prefix">When receiving</string>
+    <string name="editor_when_suffix"></string>
+    <string name="editor_when_intent">When receiving %1$s</string>
+
+    <string name="editor_any_wifi">Any Wi-Fi</string>
+    <string name="editor_any_bluetooth">Any device</string>
+    <string name="editor_drop_intent">Drag an intent here</string>
+    <string name="editor_unnamed_intent">Unnamed intent</string>
+    <string name="editor_not_set">Not set</string>
+    <string name="editor_percentage">%1$d%%</string>
+    <string name="editor_export_filename">automation</string>
+
+    <plurals name="editor_selected_apps">
+        <item quantity="one">%1$d app selected</item>
+        <item quantity="other">%1$d apps selected</item>
+    </plurals>
+</resources>

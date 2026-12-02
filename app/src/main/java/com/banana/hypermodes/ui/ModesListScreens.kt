@@ -1,5 +1,11 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import com.banana.hypermodes.ui.components.ModeIcon
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
@@ -22,6 +28,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -40,11 +47,19 @@ import com.banana.hypermodes.utils.UpdateManager
 import com.banana.hypermodes.utils.UpdateInfo
 import com.banana.hypermodes.utils.RefreshRateManager
 import com.banana.hypermodes.ui.components.UpdateDialog
-import com.banana.hypermodes.ui.components.BottomTabBar
-import com.banana.hypermodes.ui.components.TabItem
 import top.yukonga.miuix.kmp.basic.*
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Tasks
+import top.yukonga.miuix.kmp.icon.symbol.Tune
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -66,25 +81,27 @@ fun MainTabsScreen(
     onCreateAutomation: (name: String, icon: String) -> Unit = { _, _ -> },
     onEditAutomation: (com.banana.hypermodes.automation.SavedAutomation) -> Unit = {},
 ) {
-    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-
-    // Local state for CreateModeDialog
     var showCreateDialog by remember { mutableStateOf(false) }
     var showCreateAutomationDialog by remember { mutableStateOf(false) }
 
-    // Tab items - using MIUIX icons
-    // 模式: Settings (represents switching/toggling modes)
-    // 自动化: Refresh (represents automation/workflow/forward action)
-    val tabs = remember {
+    val modesLabel = stringResource(R.string.modes)
+    val automationsLabel = stringResource(R.string.automations)
+    val tabs = remember(modesLabel, automationsLabel) {
         listOf(
-            TabItem(icon = MiuixIcons.Settings, label = context.getString(R.string.modes)),
-            TabItem(icon = MiuixIcons.Refresh, label = context.getString(R.string.automations))
+            GlassNavigationItem(
+                icon = MiuixIcons.Symbol.Tune.toImageVector(),
+                contentDescription = modesLabel
+            ),
+            GlassNavigationItem(
+                icon = MiuixIcons.Symbol.Tasks.toImageVector(),
+                contentDescription = automationsLabel
+            )
         )
     }
-
-    // Pager state for horizontal swiping
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { tabs.size })
+    val backdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
+    val pageBackdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
 
     // When returning from a detail screen (e.g. automation editor), rememberPagerState
     // restores the saved page instead of honoring the new initialPage. Force the pager
@@ -95,113 +112,81 @@ fun MainTabsScreen(
         }
     }
 
-    // 滑动 Pager 时同步 mainTabPage（底部 tab 点击已调用 onPageChange，
-    // 但手指滑动不会，导致返回详情页时 initialPage 停留在旧页）。
+    // Keep the restored tab in sync with both swipes and navigation taps.
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }
             .collect { page -> onPageChange(page) }
     }
 
-    // Full-screen root Box: pager/content layer, floating capsule overlay, FAB overlay
-    // Wrap in Scaffold only for dialog support (no topBar/bottomBar)
     Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0) // Don't consume system insets
-    ) { scaffoldPadding ->
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Content layer: pager with pages that have bottom padding for the floating capsule
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                userScrollEnabled = true
-            ) { page ->
-                when (page) {
-                    0 -> {
-                        // Modes tab
-                        ModesListScreenContent(
-                            modes = modes,
-                            onBack = onBack,
-                            onModeClick = onModeClick,
-                            onCreateCustom = onCreateCustom,
-                            onRestoreBuiltIn = onRestoreBuiltIn,
-                            showEditDialog = showEditDialog,
-                            modeToEdit = modeToEdit,
-                            isCreatingNewMode = isCreatingNewMode,
-                            onDismissEdit = onDismissEdit,
-                            onDoneEdit = onDoneEdit,
-                            showBackButton = true,
-                            showFab = false, // FAB will be shown as overlay
-                            showCreateDialog = false, // Dialog will be shown at root level
-                            useFloatingLayout = true // Signal to use shared bottom padding
-                        )
-                    }
-                    1 -> {
-                        // Automations tab
-                        AutomationsScreen(
-                              onBack = onBack,
-                              showBackButton = true,
-                              showFab = false, // FAB will be shown as overlay
-                              useFloatingLayout = true, // Signal to use shared bottom padding
-                              onEditAutomation = onEditAutomation
-                          )
-                    }
-                }
-            }
-
-            // Floating navigation capsule overlay - positioned absolutely at bottom
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = BottomLayoutGeometry.capsuleBottomOffset())
-                    .padding(horizontal = 16.dp)
-            ) {
-                FloatingNavigationBar {
-                    tabs.forEachIndexed { index, tab ->
-                        FloatingNavigationBarItem(
-                            selected = pagerState.currentPage == index,
-                            onClick = {
-                                coroutineScope.launch {
-                                    pagerState.animateScrollToPage(index)
-                                }
-                                onPageChange(index)
-                            },
-                            icon = tab.icon,
-                            label = tab.label
-                        )
-                    }
-                }
-            }
-
-            // Floating Action Button overlay - positioned absolutely above the capsule
-            FloatingActionButton(
-                onClick = {
-                    if (pagerState.currentPage == 0) {
-                        // Modes tab
-                        val deleted = DefaultModes.get()
-                            .filter { builtIn -> modes.none { it.id == builtIn.id } }
-                        if (deleted.isNotEmpty()) {
-                            showCreateDialog = true
-                        } else {
-                            onCreateCustom()
-                        }
-                    } else {
-                        // Automations tab: 和模式一样，先选名字和图标
-                        showCreateAutomationDialog = true
-                    }
+        modifier = Modifier.layerBackdrop(pageBackdrop),
+        bottomBar = {
+            GlassNavigationBar(
+                items = tabs,
+                selectedIndex = pagerState.currentPage,
+                onSelect = { index ->
+                    coroutineScope.launch { pagerState.animateScrollToPage(index) }
                 },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp)
-                    .padding(bottom = BottomLayoutGeometry.fabBottomOffset())
-            ) {
-                Text(
-                    text = "+",
-                    fontSize = 32.sp,
-                    color = MiuixTheme.colorScheme.onPrimary
+                backdrop = backdrop,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                trailingAction = {
+                    val isModesPage = pagerState.currentPage == 0
+                    GlassIconButton(
+                        onClick = {
+                            if (isModesPage) {
+                                if (DefaultModes.get().any { builtIn -> modes.none { it.id == builtIn.id } }) {
+                                    showCreateDialog = true
+                                } else {
+                                    onCreateCustom()
+                                }
+                            } else {
+                                showCreateAutomationDialog = true
+                            }
+                        },
+                        backdrop = backdrop,
+                        size = GlassNavigationBarDefaults.Height
+                    ) {
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                            contentDescription = stringResource(
+                                if (isModesPage) R.string.create_mode else R.string.create_automation
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        val bottomBarPadding = padding.calculateBottomPadding()
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize().layerBackdrop(backdrop)
+        ) { page ->
+            when (page) {
+                0 -> ModesListScreenContent(
+                    modes = modes,
+                    onBack = onBack,
+                    onModeClick = onModeClick,
+                    onCreateCustom = onCreateCustom,
+                    onRestoreBuiltIn = onRestoreBuiltIn,
+                    showEditDialog = showEditDialog,
+                    modeToEdit = modeToEdit,
+                    isCreatingNewMode = isCreatingNewMode,
+                    onDismissEdit = onDismissEdit,
+                    onDoneEdit = onDoneEdit,
+                    showFab = false,
+                    showCreateDialog = false,
+                    bottomBarPadding = bottomBarPadding
+                )
+                1 -> AutomationsScreen(
+                    onBack = onBack,
+                    bottomBarPadding = bottomBarPadding,
+                    onEditAutomation = onEditAutomation
                 )
             }
+        }
 
-            // CreateModeDialog at the top level - will appear above bottom bar
-            // CreateAutomationDialog - 与模式创建一致：选择名字和图标
+        CompositionLocalProvider(LocalPageBackdrop provides pageBackdrop) {
             CreateAutomationDialog(
                 show = showCreateAutomationDialog,
                 onDismissRequest = { showCreateAutomationDialog = false },
@@ -262,8 +247,7 @@ fun ModesListScreen(
         modeToEdit = modeToEdit,
         isCreatingNewMode = isCreatingNewMode,
         onDismissEdit = onDismissEdit,
-        onDoneEdit = onDoneEdit,
-        showBackButton = true
+        onDoneEdit = onDoneEdit
     )
 }
 
@@ -279,10 +263,9 @@ fun ModesListScreenContent(
     isCreatingNewMode: Boolean,
     onDismissEdit: () -> Unit,
     onDoneEdit: (Mode) -> Unit,
-    showBackButton: Boolean = true,
     showFab: Boolean = true,
     showCreateDialog: Boolean = true,
-    useFloatingLayout: Boolean = false
+    bottomBarPadding: Dp = 0.dp
 ) {
     val context = LocalContext.current
     var showCreateDialogLocal by remember { mutableStateOf(false) }
@@ -327,31 +310,20 @@ fun ModesListScreenContent(
 
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.modes),
                 scrollBehavior = scrollBehavior,
-                // Matches the official Settings detail page: a back arrow that
-                // finishes the activity. Uses miuix's default navigation-icon /
-                // title spacing so it lines up with the stock Settings UI.
-                navigationIcon = if (showBackButton) {
-                    {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = MiuixIcons.Back,
-                                contentDescription = stringResource(R.string.back)
-                            )
-                        }
-                    }
-                } else {
-                    { }
-                }
+                navigationIcon = { GlassBackButton(onClick = onBack) }
             )
         },
         floatingActionButton = if (showFab) {
             {
-                FloatingActionButton(
+                GlassFloatingActionButton(
+                    backdrop = LocalPageBackdrop.current,
                     onClick = {
                         val deleted = DefaultModes.get()
                             .filter { builtIn -> modes.none { it.id == builtIn.id } }
@@ -362,10 +334,10 @@ fun ModesListScreenContent(
                         }
                     }
                 ) {
-                    Text(
-                        text = "+",
-                        fontSize = 32.sp,
-                        color = MiuixTheme.colorScheme.onPrimary
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                        contentDescription = stringResource(R.string.create_mode),
+                        tint = MiuixTheme.colorScheme.onPrimary
                     )
                 }
             }
@@ -379,19 +351,11 @@ fun ModesListScreenContent(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = if (useFloatingLayout) {
-                // Floating layout: use shared geometry, but keep top padding from Scaffold
-                PaddingValues(
-                    top = padding.calculateTopPadding(),
-                    bottom = BottomLayoutGeometry.contentBottomPadding().calculateBottomPadding()
-                )
-            } else {
-                // Standard layout: use Scaffold's top padding + navigationBarsPadding
-                PaddingValues(
-                    top = padding.calculateTopPadding(),
-                    bottom = 0.dp
-                )
-            }
+            contentPadding = PaddingValues(
+                top = padding.calculateTopPadding(),
+                bottom = maxOf(bottomBarPadding, padding.calculateBottomPadding()) +
+                    if (showFab) 72.dp else 12.dp
+            )
         ) {
             // Description text
             item {
@@ -452,12 +416,7 @@ fun ModesListScreenContent(
                 val mode = modes[index]
                 ModeItem(
                     icon = mode.icon,
-                    title = when (mode.id) {
-                        "dnd" -> stringResource(R.string.mode_dnd)
-                        "bedtime" -> stringResource(R.string.mode_bedtime)
-                        "driving" -> stringResource(R.string.mode_driving)
-                        else -> mode.name
-                    },
+                    title = localizedModeName(mode),
                     subtitle = run {
                         // Official status-first summaries. Bedtime follows the
                         // Clock wake alarm: alarm on -> show the schedule time.
@@ -512,17 +471,7 @@ fun ModesListScreenContent(
                 )
             }
 
-            // Bottom spacer for navigation bar padding
-            // In floating layout, contentPadding already reserves space,
-            // but we need a final spacer to prevent scroll bounce
-            item {
-                if (!useFloatingLayout) {
-                    Spacer(modifier = Modifier.height(if (showBackButton) 24.dp else 80.dp).navigationBarsPadding())
-                } else {
-                    // Minimal spacer to stabilize scroll in floating layout
-                    Spacer(modifier = Modifier.height(8.dp))
-                }
-            }
+
         }
 
         // 创建模式 dialog: 自定义 + individually listed built-ins that were deleted.
@@ -561,7 +510,8 @@ fun ModesListScreenContent(
         
         // Delete confirmation dialog for modes
         menuMode?.let { mode ->
-            top.yukonga.miuix.kmp.overlay.OverlayDialog(
+            GlassDialog(
+                backdrop = LocalPageBackdrop.current,
                 show = showDeleteConfirm,
                 onDismissRequest = { showDeleteConfirm = false }
             ) {
@@ -628,45 +578,31 @@ fun ModeItem(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .height(96.dp),
-        insideMargin = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
-        cornerRadius = 36.dp,
+            .heightIn(min = 80.dp),
+        insideMargin = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
         onClick = onClick,
         onLongPress = onLongPress
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.Center
             ) {
-                // Title using "Timer" style (headline1, medium weight)
-                Text(
-                    text = title,
-                    style = MiuixTheme.textStyles.headline1,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-                )
+                Text(text = title, style = MiuixTheme.textStyles.title3)
                 if (subtitle != null) {
                     Spacer(modifier = Modifier.height(4.dp))
-                    // Subtitle using "Date/Repeat" style (body2)
                     Text(
                         text = subtitle,
                         style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                 }
             }
-            // Icon placed on the right, mirroring MIUI style for auxiliary info
-            Text(
-                text = icon,
-                style = MiuixTheme.textStyles.headline2,
-                modifier = Modifier.padding(start = 16.dp)
-            )
+            ModeIcon(icon, modifier = Modifier.size(36.dp))
         }
     }
 }

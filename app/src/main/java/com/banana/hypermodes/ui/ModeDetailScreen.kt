@@ -1,5 +1,15 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassOverflowButton
+import com.banana.hypermodes.ui.components.GlassOverflowMenu
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import com.banana.hypermodes.ui.components.ModeIcon
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -31,8 +41,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -58,16 +66,13 @@ import java.io.File
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.basic.Close
-import top.yukonga.miuix.kmp.icon.extended.Back
-import top.yukonga.miuix.kmp.icon.extended.More
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.window.WindowListPopup
 
 /** 锁屏子项是否被用户实际修改（JSON 或壁纸图任一变化）。 */
 private fun lockItemChanged(before: WallpaperSet?, now: WallpaperSet?): Boolean {
@@ -310,6 +315,7 @@ fun ModeDetailScreen(
     }
     var showContactDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    val overflowAnchor = rememberGlassPopupAnchor()
     var showReminderDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     // 点击壁纸卡片打开官方 UI 后，等待用户返回时捕获当前壁纸快照并保存
@@ -478,68 +484,42 @@ fun ModeDetailScreen(
         }
     }
 
-    val localizedName = when (editedMode.id) {
-        "dnd" -> stringResource(R.string.mode_dnd)
-        "bedtime" -> stringResource(R.string.mode_bedtime)
-        "driving" -> stringResource(R.string.mode_driving)
-        else -> editedMode.name
-    }
+    val localizedName = localizedModeName(editedMode)
 
     val scrollBehavior = MiuixScrollBehavior()
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = localizedName,
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 },
                 actions = {
-                    IconButton(onClick = { showOverflowMenu = true }) {
-                        Icon(
-                            imageVector = MiuixIcons.More,
-                            contentDescription = null
-                        )
-                    }
-                    // miuix dropdown anchored to the ⋮ button (window popup —
-                    // no Scaffold LocalDialogStates needed here).
-                    WindowListPopup(
-                        show = showOverflowMenu,
-                        popupPositionProvider = ListPopupDefaults.ContextMenuPositionProvider,
-                        alignment = PopupPositionProvider.Align.TopEnd,
-                        onDismissRequest = { showOverflowMenu = false }
-                    ) {
-                        ListPopupColumn {
-                            DropdownImpl(
-                                text = stringResource(R.string.rename),
-                                optionSize = 2,
-                                isSelected = false,
-                                index = 0,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    onRename(editedMode)
-                                }
-                            )
-                            DropdownImpl(
-                                text = stringResource(R.string.delete),
-                                optionSize = 2,
-                                isSelected = false,
-                                index = 1,
-                                onSelectedIndexChange = {
-                                    showOverflowMenu = false
-                                    showDeleteConfirm = true
-                                }
-                            )
-                        }
-                    }
+                    GlassOverflowButton(overflowAnchor, onClick = { showOverflowMenu = true })
                 }
             )
+        },
+        overlay = {
+            GlassOverflowMenu(overflowAnchor, showOverflowMenu, onDismiss = { showOverflowMenu = false }) {
+                GlassPopupItem(
+                    text = stringResource(R.string.rename),
+                    onClick = {
+                    showOverflowMenu = false
+                    onRename(editedMode)
+                    }
+                )
+                GlassPopupItem(
+                    text = stringResource(R.string.delete),
+                    onClick = {
+                    showOverflowMenu = false
+                    showDeleteConfirm = true
+                    }
+                )
+            }
         }
     ) { padding ->
         LazyColumn(
@@ -548,7 +528,7 @@ fun ModeDetailScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             // Hero: big icon + description + 立即开启 button (Pixel layout)
             item {
@@ -567,16 +547,7 @@ fun ModeDetailScreen(
                             ),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = editedMode.icon,
-                            fontSize = 44.sp,
-                            // Emoji glyphs carry font padding that throws them
-                            // off-center inside the squircle — strip it.
-                            style = TextStyle(
-                                textAlign = TextAlign.Center,
-                                platformStyle = PlatformTextStyle(includeFontPadding = false)
-                            )
-                        )
+                        ModeIcon(editedMode.icon, modifier = Modifier.size(46.dp))
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                     AdaptiveHeroDescription(
@@ -721,7 +692,7 @@ fun ModeDetailScreen(
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Icon(
-                                imageVector = MiuixIcons.Basic.ArrowRight,
+                                imageVector = MiuixIcons.Symbol.ChevronForward.toImageVector(),
                                 contentDescription = null,
                                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions
                             )
@@ -1197,7 +1168,7 @@ fun ModeDetailScreen(
 
             // Bottom spacer with navigation bar padding
             item {
-                Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding())
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
 
@@ -1541,7 +1512,8 @@ TriggerSelectionDialog(
         )
 
         // Delete confirmation dialog
-        top.yukonga.miuix.kmp.overlay.OverlayDialog(
+        GlassDialog(
+            backdrop = LocalPageBackdrop.current,
             show = showDeleteConfirm,
             onDismissRequest = { showDeleteConfirm = false }
         ) {

@@ -40,11 +40,11 @@ import com.banana.hypermodes.utils.UpdateManager
 import com.banana.hypermodes.utils.UpdateInfo
 import com.banana.hypermodes.utils.RefreshRateManager
 import com.banana.hypermodes.ui.components.UpdateDialog
-import com.banana.hypermodes.ui.components.BottomTabBar
-import com.banana.hypermodes.ui.components.TabItem
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.*
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -142,6 +142,7 @@ private fun openOfficialWallpaperUi(context: Context, caller: String = "lock") {
 @Composable
 fun HyperModesApp() {
     val context = LocalContext.current
+    val defaultCustomModeName = stringResource(R.string.custom_mode_default)
     val prefs = remember { context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE) }
     var currentScreen by remember {
         // No landing page: the module hooks system_server, so a reboot is
@@ -297,23 +298,15 @@ fun HyperModesApp() {
         onDispose { resolver.unregisterContentObserver(observer) }
     }
 
-    // Always follow the system's dark mode (no in-app toggle).
-    MiuixTheme(
-        colors = if (androidx.compose.foundation.isSystemInDarkTheme()) {
-            top.yukonga.miuix.kmp.theme.darkColorScheme()
-        } else {
-            top.yukonga.miuix.kmp.theme.lightColorScheme()
-        }
-    ) {
-        // Solid backdrop behind the sliding screens — without it the white
-        // window background flashes through during enter/exit transitions.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MiuixTheme.colorScheme.background)
-        ) {
+    val dialogBackdrop = if (automationToRename != null || updateInfo != null) {
+        rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.background)
+    } else {
+        null
+    }
+    Scaffold(containerColor = MiuixTheme.colorScheme.background) {
         AnimatedContent(
             targetState = currentScreen,
+            modifier = if (dialogBackdrop != null) Modifier.layerBackdrop(dialogBackdrop) else Modifier,
             transitionSpec = {
                 val forward = targetState.depth() > initialState.depth()
                 val slide = (slideInHorizontally { if (forward) it else -it } + fadeIn())
@@ -350,7 +343,7 @@ fun HyperModesApp() {
                         onCreateCustom = {
                             val newMode = Mode(
                                 id = "custom_${System.currentTimeMillis()}",
-                                name = context.getString(R.string.custom_mode_default),
+                                name = defaultCustomModeName,
                                 icon = "⭐",
                                 description = "",
                                 settings = com.banana.hypermodes.data.ModeSettings(
@@ -417,7 +410,7 @@ fun HyperModesApp() {
                         onCreateCustom = {
                             val newMode = Mode(
                                 id = "custom_${System.currentTimeMillis()}",
-                                name = context.getString(R.string.custom_mode_default),
+                                name = defaultCustomModeName,
                                 icon = "⭐",
                                 description = "",
                                 settings = com.banana.hypermodes.data.ModeSettings(
@@ -864,40 +857,41 @@ fun HyperModesApp() {
                 
             }
         }
-        }
 
-        // Automation rename dialog
-        automationToRename?.let { automation ->
-            CreateAutomationDialog(
-                show = showRenameAutomationDialog,
-                initialName = automation.name,
-                initialIcon = automation.icon,
-                onDismissRequest = {
-                    showRenameAutomationDialog = false
-                    automationToRename = null
-                },
-                onDone = { name, icon ->
-                    AutomationStore.update(context, automation.copy(name = name, icon = icon))
-                    showRenameAutomationDialog = false
-                    automationToRename = null
-                    automationRefreshTrigger++
-                }
-            )
-        }
-        // Auto-update dialog
-        updateInfo?.let { info ->
-            val currentVersion = try {
-                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
-            } catch (e: Exception) {
-                "1.0"
+        CompositionLocalProvider(LocalPageBackdrop provides dialogBackdrop) {
+            // Automation rename dialog
+            automationToRename?.let { automation ->
+                CreateAutomationDialog(
+                    show = showRenameAutomationDialog,
+                    initialName = automation.name,
+                    initialIcon = automation.icon,
+                    onDismissRequest = { showRenameAutomationDialog = false },
+                    onDismissFinished = {
+                        if (!showRenameAutomationDialog) automationToRename = null
+                    },
+                    onDone = { name, icon ->
+                        AutomationStore.update(context, automation.copy(name = name, icon = icon))
+                        showRenameAutomationDialog = false
+                        automationRefreshTrigger++
+                    }
+                )
             }
-            UpdateDialog(
-                show = showUpdateDialog,
-                currentVersion = currentVersion,
-                updateInfo = info,
-                onDismiss = { showUpdateDialog = false }
-            )
+            // Auto-update dialog
+            updateInfo?.let { info ->
+                val currentVersion = try {
+                    context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
+                } catch (e: Exception) {
+                    "1.0"
+                }
+                UpdateDialog(
+                    show = showUpdateDialog,
+                    currentVersion = currentVersion,
+                    updateInfo = info,
+                    onDismiss = { showUpdateDialog = false },
+                    onDismissFinished = { updateInfo = null }
+                )
 
+            }
         }
     }
 }

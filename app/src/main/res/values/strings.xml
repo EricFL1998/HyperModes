@@ -10,7 +10,7 @@
 
     <!-- Welcome Screen -->
     <string name="welcome_title">Welcome to HyperModes</string>
-    <string name="welcome_desc">为睡眠、工作、驾驶等场景自动调整设备设置</string>
+    <string name="welcome_desc">Adjust device settings automatically for sleep, work, driving, and more.</string>
     <string name="setup_required">Setup Required</string>
     <string name="setup_desc">To activate the module, please force-stop DeskClock and reopen it.</string>
     <string name="reload_deskclock">Reload DeskClock</string>
@@ -159,6 +159,46 @@
     <string name="edit_mode">Edit mode</string>
     <string name="mode_name">Mode name</string>
     <string name="choose_icon">Choose an icon</string>
+    <string name="mode_symbol_bedtime">Sleep</string>
+    <string name="mode_symbol_driving">Car</string>
+    <string name="mode_symbol_work">Work</string>
+    <string name="mode_symbol_gaming">Games</string>
+    <string name="mode_symbol_reading">Reading</string>
+    <string name="mode_symbol_home">Home</string>
+    <string name="mode_symbol_light">Light</string>
+    <string name="mode_symbol_calendar">Calendar</string>
+    <string name="mode_symbol_headphones">Headphones</string>
+    <string name="mode_symbol_walking">Walking</string>
+    <string name="mode_symbol_art">Art</string>
+    <string name="mode_symbol_winter">Winter</string>
+    <string name="mode_symbol_quiet">Do not disturb</string>
+    <string name="mode_symbol_repair">Tools</string>
+    <string name="mode_symbol_music">Music</string>
+    <string name="mode_symbol_movies">Movies</string>
+    <string name="mode_symbol_outdoors">Outdoors</string>
+    <string name="mode_symbol_computer">Computer</string>
+    <string name="mode_symbol_commute">Commute</string>
+    <string name="mode_symbol_meal">Meals</string>
+    <string name="mode_symbol_shopping">Shopping</string>
+    <string name="mode_symbol_pet">Pets</string>
+    <string name="mode_symbol_tickets">Tickets</string>
+    <string name="mode_symbol_family">Family</string>
+    <string name="mode_symbol_star">Favorite</string>
+    <string name="mode_symbol_alarm">Alarm</string>
+    <string name="mode_symbol_focus">Focus</string>
+    <string name="mode_symbol_travel">Travel</string>
+    <string name="mode_symbol_location">Location</string>
+    <string name="mode_symbol_exercise">Exercise</string>
+    <string name="mode_symbol_eye_protection">Eye protection</string>
+    <string name="mode_symbol_battery_saver">Battery saver</string>
+    <string name="mode_symbol_silent">Silent</string>
+    <string name="mode_symbol_camera">Camera</string>
+    <string name="mode_symbol_recording">Recording</string>
+    <string name="mode_symbol_wifi">Wi-Fi</string>
+    <string name="mode_symbol_privacy">Privacy</string>
+    <string name="mode_symbol_study">Study</string>
+    <string name="mode_symbol_smart_home">Smart home</string>
+    <string name="mode_symbol_ai">AI</string>
     <string name="rename">Rename</string>
     <string name="delete">Delete</string>
     <string name="turn_on_now">Turn on now</string>
@@ -174,6 +214,7 @@
     <string name="modes_settings_summary">Do Not Disturb, Bedtime, custom modes</string>
     <string name="mode_on">ON</string>
     <string name="mode_off">OFF</string>
+    <string name="setting_value_for">%1$s value</string>
     <string name="option_on">Enabled</string>
     <string name="option_off">Disabled</string>
     <string name="theme_option">System Theme</string>
@@ -183,7 +224,7 @@
     <string name="set_schedule">Set a schedule</string>
     <string name="start_time">Start time</string>
     <string name="end_time">End time</string>
-    <string name="delete_mode_title">删除模式？</string>
+    <string name="delete_mode_title">Delete mode?</string>
     <string name="delete_mode_confirm">Delete \"%1$s\" mode?</string>
     <string name="setup_driving">Set up Driving</string>
     <string name="setup_mode">Set up %1$s</string>
@@ -225,7 +266,7 @@
     <string name="select_apps">Select apps</string>
     <string name="search_apps">Search apps</string>
     <string name="custom_mode_hero_desc">Minimize interruptions and stay focused in this mode</string>
-    <string name="list_separator">, </string>
+    <string name="list_separator">", "</string>
     <string name="options_none">No options enabled</string>
     <string name="icon_display_customization_action">Customize status bar icons</string>
 
@@ -295,8 +336,8 @@
     <string name="import_intent_config">Import Intent Config</string>
     <string name="import_confirmed">Import</string>
     <string name="import_intent_config_title">Import Intent Config</string>
-    <string name="import_intent_config_message">Import automation for %1$s?</string>
-    <string name="import_intent_config_desc">This will create a new mode with intent triggers based on the app\'s broadcast actions.</string>
+    <string name="import_intent_config_message">Import intents for %1$s?</string>
+    <string name="import_intent_config_desc">Imported intents will be available as automation triggers and actions.</string>
     <string name="import_success">Mode imported successfully</string>
     <string name="import_error">Failed to import config</string>
     <string name="imported_from">Auto-imported from %1$s</string>
@@ -345,16 +386,16 @@
     <string name="intent_deactivate_desc">Turn mode off when receiving this intent (optional)</string>
     <string name="optional">Optional</string>
     <!-- Trigger v2.0 Strings -->
-    <string name="triggers_section">触发条件</string>
+    <string name="triggers_section">Triggers</string>
 
-    <string name="select_trigger_type">选择触发器类型</string>
-    <string name="single_trigger">单个触发器</string>
-    <string name="single_trigger_desc">添加一个触发条件</string>
-    <string name="compound_trigger">组合触发器</string>
-    <string name="compound_trigger_desc">添加多个触发条件，需要同时满足</string>
-    <string name="compound_trigger_name">组合触发器名称</string>
-    <string name="add_trigger_to_group">添加触发条件</string>
-    <string name="trigger_group_and_logic">所有条件必须同时满足</string>
+    <string name="select_trigger_type">Choose a trigger type</string>
+    <string name="single_trigger">Single trigger</string>
+    <string name="single_trigger_desc">Add one trigger condition</string>
+    <string name="compound_trigger">Combined trigger</string>
+    <string name="compound_trigger_desc">Add multiple conditions that must all be met</string>
+    <string name="compound_trigger_name">Combined trigger name</string>
+    <string name="add_trigger_to_group">Add a condition</string>
+    <string name="trigger_group_and_logic">All conditions must be met</string>
     
     <!-- Automation -->
     <string name="create_automation">Create automation</string>
@@ -362,38 +403,39 @@
     <string name="automation_name_hint">My automation</string>
     <string name="icon">Icon</string>
 
-    <string name="delete_automation">删除自动化</string>
+    <string name="delete_automation">Delete automation</string>
 
     <!-- Automation editor / picker UI -->
-    <string name="search_operations_hint">搜索操作...</string>
-    <string name="search_all_actions_hint">搜索全部操作...</string>
-    <string name="add_action">添加操作</string>
-    <string name="select_action">选择操作</string>
-    <string name="category_all">全部</string>
-    <string name="automations_empty_title">还没有自动化任务</string>
-    <string name="automations_empty_subtitle">点击右下角 + 创建第一个自动化</string>
-    <string name="automations_empty_desc">根据时间、地点或条件自动执行操作</string>
-    <string name="delete_automation_confirm">确定要删除「%1$s」吗？</string>
-    <string name="action_run">运行</string>
-    <string name="new_automation">新建自动化</string>
-    <string name="automation_title">自动化</string>
-    <string name="execution_error">执行错误: %1$s</string>
-    <string name="action_test">测试</string>
-    <string name="add_first_action_hint">点击下方 + 添加第一个操作</string>
-    <string name="actions_added_count">已添加 %1$d 个操作</string>
-    <string name="select_app">选择应用</string>
-    <string name="select_app_multi">选择应用（可多选）</string>
-    <string name="set_start_time">设置开始时间</string>
-    <string name="set_end_time">设置结束时间</string>
-    <string name="execute_on_trigger">触发时执行</string>
-    <string name="execute_actions">执行操作</string>
-    <string name="execute_otherwise">否则执行</string>
-    <string name="start">开始</string>
-    <string name="repeat_label">重复</string>
-    <string name="no_modes_create_first">暂无模式，请先在「模式」页创建</string>
-    <string name="any_car_bluetooth">任意车载蓝牙</string>
-    <string name="location_trigger">位置触发</string>
-    <string name="intent_trigger">Intent 触发</string>
+    <string name="search_operations_hint">Search actions</string>
+    <string name="search_all_actions_hint">Search all actions</string>
+    <string name="add_action">Add action</string>
+    <string name="select_action">Choose an action</string>
+    <string name="category_all">All</string>
+    <string name="run_named_automation">Run %1$s</string>
+    <string name="automations_empty_title">No automations yet</string>
+    <string name="automations_empty_subtitle">Tap + to create your first automation.</string>
+    <string name="automations_empty_desc">Run actions automatically based on time, location, or other conditions.</string>
+    <string name="delete_automation_confirm">Delete “%1$s”?</string>
+    <string name="action_run">Run</string>
+    <string name="new_automation">New automation</string>
+    <string name="automation_title">Automation</string>
+    <string name="execution_error">Could not run the automation.</string>
+    <string name="action_test">Test automation</string>
+    <string name="add_first_action_hint">Tap + to add your first action.</string>
+    <string name="actions_added_count">Actions added (%1$d)</string>
+    <string name="select_app">Choose an app</string>
+    <string name="select_app_multi">Choose apps</string>
+    <string name="set_start_time">Set start time</string>
+    <string name="set_end_time">Set end time</string>
+    <string name="execute_on_trigger">When triggered</string>
+    <string name="execute_actions">Run actions</string>
+    <string name="execute_otherwise">Otherwise</string>
+    <string name="start">Start</string>
+    <string name="repeat_label">Repeat</string>
+    <string name="no_modes_create_first">Create a mode in the Modes tab first.</string>
+    <string name="any_car_bluetooth">Any car Bluetooth device</string>
+    <string name="location_trigger">Location trigger</string>
+    <string name="intent_trigger">Intent trigger</string>
 
     <!-- AI key action picker -->
     <string name="ai_key_picker_title">AI key action</string>

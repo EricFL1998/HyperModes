@@ -13,6 +13,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.*
 import com.banana.hypermodes.protocol.Protocol
+import com.banana.hypermodes.ui.theme.HyperModesTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,7 +45,7 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            HyperModesApp()
+            HyperModesTheme { HyperModesApp() }
         }
     }
 

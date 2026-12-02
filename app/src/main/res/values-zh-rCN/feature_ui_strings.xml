@@ -1,0 +1,22 @@
+<resources>
+    <string name="ai_key_current_selection">当前选择</string>
+    <string name="ai_key_current_selection_with_description">%1$s · 当前选择</string>
+    <string name="bluetooth_unknown_device">未知设备</string>
+    <string name="intent_package_details">包名：%1$s</string>
+    <string name="remove_trigger">移除触发条件</string>
+    <string name="trigger_summary">%1$s %2$s · %3$s</string>
+    <string name="trigger_time_range">%1$s 至 %2$s</string>
+
+    <string name="polaris_probe_title">Polaris 能力检测</string>
+    <string name="polaris_probe_geofencing">Polaris 地理围栏检测</string>
+    <string name="polaris_probe_description">检查安全中心以外的应用能否使用小米 Polaris 地理围栏服务。</string>
+    <string name="polaris_probe_requirements">检测条件\n• 已启用 LSPosed 模块\n• 已安装 system_server Hook\n• 使用装有安全中心的 HyperOS 设备</string>
+    <string name="polaris_probe_running">正在检测…</string>
+    <string name="polaris_probe_run">开始检测</string>
+    <string name="polaris_probe_result">检测结果</string>
+    <string name="polaris_report_body">Polaris 地理围栏能力报告\n\n%1$s</string>
+    <string name="polaris_report_supported">✓ 支持\n消息：%1$s\n\n可以继续实现位置触发。\n1. 实现位置触发界面。\n2. 添加地理围栏注册逻辑。\n3. 在设备上测试地理围栏触发。</string>
+    <string name="polaris_report_unsupported">✗ 不支持\n结果类型：%1$s%2$s\n消息：%3$s\n\n安全中心以外的应用无法使用 Polaris。请在界面中将位置触发标为不支持，记录设备或系统版本的兼容性问题，并在需要时考虑其他定位 API。</string>
+    <string name="polaris_report_failure">\n失败原因：%1$s</string>
+    <string name="polaris_report_error">⚠ 检测出错\n消息：%1$s\n\n无法确定是否支持。\n1. 确认 LSPosed 模块已启用。\n2. 检查 system_server Hook 是否已安装。\n3. 查看 system_server 日志中的桥接错误。\n4. 重启模块后重试。</string>
+</resources>

@@ -1,5 +1,10 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassBackButton
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import com.banana.hypermodes.ui.components.LocalPageBackdrop
+import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,8 +28,6 @@ import com.banana.hypermodes.data.Mode
 import com.banana.hypermodes.data.ModeTrigger
 import com.banana.hypermodes.data.ModeTriggerGroup
 import top.yukonga.miuix.kmp.basic.*
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -94,18 +97,15 @@ fun LocationTriggerPickerScreen(
         }
     }
 
-    Scaffold(
+    GlassPageScaffold(
         topBar = {
-            TopAppBar(
+            GlassTopAppBar(
+                backdrop = LocalPageBackdrop.current,
+                progressiveBlur = true,
                 title = stringResource(R.string.location_picker_title),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = MiuixIcons.Back,
-                            contentDescription = stringResource(R.string.back)
-                        )
-                    }
+                    GlassBackButton(onClick = onBack)
                 }
             )
         }
@@ -116,7 +116,7 @@ fun LocationTriggerPickerScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding())
+            contentPadding = padding
         ) {
             if (!isSecurityAddAvailable) {
                 item {
@@ -207,13 +207,14 @@ fun LocationTriggerPickerScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(24.dp).navigationBarsPadding())
+                Spacer(modifier = Modifier.height(24.dp))
             }
         }
 
         // Transition selection dialog
         if (showTransitionDialog) {
-            top.yukonga.miuix.kmp.overlay.OverlayDialog(
+            GlassDialog(
+                backdrop = LocalPageBackdrop.current,
                 show = showTransitionDialog,
                 onDismissRequest = { showTransitionDialog = false }
             ) {
