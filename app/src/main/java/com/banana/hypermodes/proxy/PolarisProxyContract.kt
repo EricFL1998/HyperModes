@@ -13,6 +13,7 @@ object PolarisProxyContract {
     const val METHOD_REMOVE_GEOFENCE = "remove_geofence"
     const val METHOD_CLEAR_ALL = "clear_all"
     const val METHOD_IS_CONNECTED = "is_connected"
+    const val METHOD_FENCE_STATUSES = "fence_statuses"
     const val METHOD_SEND_DEBUG_EVENT = "send_debug_event"
 
     // Parameters for add_geofence
@@ -38,4 +39,6 @@ object PolarisProxyContract {
     const val RESULT_SUCCESS = "success"
     const val RESULT_ERROR_MSG = "error_msg"
     const val RESULT_IS_CONNECTED = "is_connected"
+    const val RESULT_CONNECTION_SESSION = "connection_session"
+    const val RESULT_FENCE_STATUSES = "fence_statuses"
 }

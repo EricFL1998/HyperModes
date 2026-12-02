@@ -748,7 +748,7 @@ class ControlCenterCardHook(private val module: XposedModule) {
             Protocol.MODULE_PACKAGE, Context.CONTEXT_IGNORE_SECURITY or Context.CONTEXT_INCLUDE_CODE
         )
         val handler = Handler(Looper.getMainLooper())
-        val store = GlobalFocusCardConfigStore(moduleContext, handler)
+        val store = GlobalFocusCardConfigStore(systemUiContext, handler)
         val repository = FocusCardStateRepository(store = store, selector = { size -> Random.nextInt(size) })
         val detailFactory = FocusCardDetailFactory { onDismiss, onStateRefresh ->
             FocusModeDetailAdapter(

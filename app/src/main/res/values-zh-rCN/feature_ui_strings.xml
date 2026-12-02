@@ -26,4 +26,5 @@
     <string name="location_picker_error">无法读取所选位置。</string>
     <string name="intent_save_error">无法保存已导入意图的更改。</string>
     <string name="wallpaper_edit_error">无法打开壁纸编辑器。</string>
+    <string name="wallpaper_recovery_error">无法恢复原来的壁纸。重新打开 HyperModes 后将重试。</string>
 </resources>

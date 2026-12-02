@@ -791,12 +791,11 @@ class AutomationExecutor(
         val intentName = block.stringParam("intentName").ifBlank { message(R.string.automation_execution_intent) }
         if (action.isBlank()) return ExecutionResult(false, message(R.string.automation_execution_empty_intent_action))
         return try {
-            val intent = Intent(action).apply {
-                if (packageName.isNotBlank()) setPackage(packageName)
+            if (AutomationIntentDispatch.send(context, action, packageName)) {
+                ExecutionResult(true, message(R.string.automation_execution_intent_sent, intentName))
+            } else {
+                ExecutionResult(false, message(R.string.automation_execution_send_intent_failed))
             }
-            // 广播不限制包名时全局发送；带包名时精确发送
-            context.sendBroadcast(intent)
-            ExecutionResult(true, message(R.string.automation_execution_intent_sent, intentName))
         } catch (e: Exception) {
             ExecutionResult(false, failureMessage(R.string.automation_execution_send_intent_failed, e))
         }

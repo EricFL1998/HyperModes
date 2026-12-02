@@ -21,6 +21,7 @@ import com.banana.hypermodes.data.Mode
 import com.banana.hypermodes.data.ModeStore
 import com.banana.hypermodes.data.ModeTrigger
 import com.banana.hypermodes.data.ModeTriggerGroup
+import com.banana.hypermodes.data.WallpaperEditRecovery
 import com.banana.hypermodes.data.WallpaperSnapshotBridge
 import com.banana.hypermodes.automation.SavedAutomation
 import com.banana.hypermodes.automation.AutomationStore
@@ -147,8 +148,6 @@ fun HyperModesApp() {
     LaunchedEffect(Unit) {
         DeskClockState.restore(context)
         RefreshRateManager.initialize(context)
-        // 预热系统壁纸快照缓存：详情页进入时直接读缓存，零等待显示真实壁纸
-        WallpaperSnapshotBridge.captureCurrent(context) { /* 缓存已落盘 */ }
     }
 
     // Auto-update check on startup
@@ -206,12 +205,26 @@ fun HyperModesApp() {
     // Re-query the schedule every time the app comes back to the foreground,
     // so changes made in the Clock app are reflected immediately.
     val lifecycleOwner = LocalLifecycleOwner.current
+    val wallpaperRecovery = remember(context) { WallpaperEditRecovery.get(context) }
+    var wallpaperPreviewWarmed by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
                 context.sendBroadcast(Intent(Protocol.ACTION_QUERY_SCHEDULE).apply {
                     setPackage(Protocol.TARGET_PACKAGE)
                 })
+                val hadPendingEdit = wallpaperRecovery.hasPending()
+                wallpaperRecovery.recover(
+                    restore = { id, done -> WallpaperSnapshotBridge.restoreEdit(context, id, done) }
+                ) { restored ->
+                    if (!restored) {
+                        Toast.makeText(context, R.string.wallpaper_recovery_error, Toast.LENGTH_SHORT).show()
+                    } else if (!wallpaperPreviewWarmed || hadPendingEdit) {
+                        wallpaperPreviewWarmed = true
+                        WallpaperSnapshotBridge.captureCurrent(context) { /* Cache warmed. */ }
+                        WallpaperSnapshotBridge.pruneOrphans(context)
+                    }
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

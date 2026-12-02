@@ -18,10 +18,15 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.Executors
+import com.banana.hypermodes.data.ModeStore
+import com.banana.hypermodes.data.WallpaperSnapshotFiles
 import com.banana.hypermodes.protocol.PackageLifecyclePolicy
 import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.systemserver.RoutineCoreEngine
 import com.banana.hypermodes.systemserver.SystemAutomationEngine
+import com.banana.hypermodes.systemserver.config.ConfigParser
+import com.banana.hypermodes.systemserver.config.WallpaperConfig
 import com.banana.hypermodes.systemserver.config.WallpaperItemConfig
 import com.banana.hypermodes.systemserver.executor.HotspotController
 import com.banana.hypermodes.systemserver.executor.SystemOpsExecutor
@@ -30,6 +35,7 @@ import com.banana.hypermodes.systemserver.hooks.UniversalPermissionHook
 import com.banana.hypermodes.systemserver.trigger.PolarisGeofenceProbe
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
+import kotlinx.serialization.json.Json
 
 /**
  * Privileged-operation bridge running INSIDE system_server.
@@ -58,6 +64,13 @@ class SystemModeHook(private val module: XposedModule) {
 
     /** 零进程自动化触发引擎（system_server 内运行）。 */
     private var automationEngine: SystemAutomationEngine? = null
+
+    // A request whose app callback times out may still be queued. Restore must run after
+    // all earlier writes from the editor bridge, even if their callbacks are gone.
+    private val wallpaperExecutor = Executors.newSingleThreadExecutor { job ->
+        Thread(job, "HyperModesWallpaper")
+    }
+    private val wallpaperSnapshotRoot = File("/data/system/hypermodes_backup/modes")
 
     fun install(classLoader: ClassLoader) {
         val ams = try {
@@ -91,6 +104,7 @@ class SystemModeHook(private val module: XposedModule) {
                         // Install UniversalPermissionHook for automatic permission grant
                         permissionHook = UniversalPermissionHook(module)
                         permissionHook?.install(classLoader)
+                        ModeConfigSettingsHook.install(context, module)
 
                         clearStoppedState(context)
                         registerBridge(context)
@@ -187,11 +201,20 @@ class SystemModeHook(private val module: XposedModule) {
                         return
                     }
                     Protocol.ACTION_CAPTURE_WALLPAPER_SNAPSHOT -> {
-                        captureWallpaperSnapshot(c, intent)
+                        wallpaperExecutor.execute { captureWallpaperSnapshot(c, intent) }
                         return
                     }
                     Protocol.ACTION_PREPARE_WALLPAPER_EDIT -> {
-                        prepareWallpaperForEdit(c, intent)
+                        wallpaperExecutor.execute { prepareWallpaperForEdit(c, intent) }
+                        return
+                    }
+                    Protocol.ACTION_RESTORE_WALLPAPER_EDIT -> {
+                        wallpaperExecutor.execute { restoreWallpaperEdit(c, intent) }
+                        return
+                    }
+                    Protocol.ACTION_PRUNE_WALLPAPER_SNAPSHOTS -> {
+                        val activeWallpaper = RoutineCoreEngine.getInstance().getCurrentActiveMode()?.wallpaper
+                        wallpaperExecutor.execute { pruneWallpaperSnapshots(c, intent, activeWallpaper) }
                         return
                     }
                 }
@@ -220,6 +243,8 @@ class SystemModeHook(private val module: XposedModule) {
             addAction(Protocol.ACTION_PROBE_POLARIS)
             addAction(Protocol.ACTION_CAPTURE_WALLPAPER_SNAPSHOT)
             addAction(Protocol.ACTION_PREPARE_WALLPAPER_EDIT)
+            addAction(Protocol.ACTION_RESTORE_WALLPAPER_EDIT)
+            addAction(Protocol.ACTION_PRUNE_WALLPAPER_SNAPSHOTS)
         }
         context.registerReceiver(
             receiver, filter,
@@ -239,44 +264,102 @@ class SystemModeHook(private val module: XposedModule) {
             intent.getParcelableExtra(Protocol.EXTRA_RESULT_RECEIVER, ResultReceiver::class.java)
         val which = intent.getIntExtra(Protocol.EXTRA_WHICH, 2)
         log("PREPARE_WALLPAPER_EDIT received: which=$which")
-        Thread {
-            try {
-                val item = WallpaperItemConfig(
-                    imagePath = when (which) {
-                        2 -> intent.getStringExtra(Protocol.EXTRA_LOCK_IMAGE_PATH)
-                        else -> intent.getStringExtra(Protocol.EXTRA_DESKTOP_IMAGE_PATH)
-                    },
-                    sysImagePath = when (which) {
-                        2 -> intent.getStringExtra(Protocol.EXTRA_LOCK_SYS_IMAGE_PATH)
-                        else -> intent.getStringExtra(Protocol.EXTRA_DESKTOP_SYS_IMAGE_PATH)
-                    },
-                    sysSubjectMaskPath = intent.getStringExtra(Protocol.EXTRA_SUBJECT_MASK_SYS_PATH),
-                    lockscreenJson = intent.getStringExtra(Protocol.EXTRA_LOCKSCREEN_JSON),
-                    templateEditorJson = intent.getStringExtra(Protocol.EXTRA_TEMPLATE_EDITOR_JSON),
-                    scrollEnabled = if (intent.hasExtra(Protocol.EXTRA_DESKTOP_SCROLL_ENABLED)) {
-                        intent.getBooleanExtra(Protocol.EXTRA_DESKTOP_SCROLL_ENABLED, false)
-                    } else null,
-                    effectType = if (intent.hasExtra(
-                            if (which == 2) Protocol.EXTRA_LOCK_WALLPAPER_EFFECT_TYPE
-                            else Protocol.EXTRA_WALLPAPER_EFFECT_TYPE
-                        )) {
-                        intent.getIntExtra(
-                            if (which == 2) Protocol.EXTRA_LOCK_WALLPAPER_EFFECT_TYPE
-                            else Protocol.EXTRA_WALLPAPER_EFFECT_TYPE,
-                            0
-                        )
-                    } else null,
-                    which = which
-                )
-                log("PREPARE_WALLPAPER_EDIT: calling prepareForEdit which=$which imagePath=${item.imagePath} sysImagePath=${item.sysImagePath}")
-                WallpaperController(context).prepareForEdit(item)
-                log("PREPARE_WALLPAPER_EDIT: prepareForEdit done which=$which")
-                resultReceiver?.send(0, Bundle())
-            } catch (t: Throwable) {
-                log("PREPARE_WALLPAPER_EDIT failed: ${t.message}")
-                resultReceiver?.send(1, Bundle())
+        val result = try {
+            intent.getStringExtra(Protocol.EXTRA_MODE_ID)?.let { id ->
+                require(WallpaperSnapshotFiles.isSnapshotId(id))
+                val dir = wallpaperSnapshotDir(id)
+                check(File(dir, "edit-baseline.json").isFile && !File(dir, "edit-closed").exists())
             }
-        }.start()
+            val item = WallpaperItemConfig(
+                imagePath = when (which) {
+                    2 -> intent.getStringExtra(Protocol.EXTRA_LOCK_IMAGE_PATH)
+                    else -> intent.getStringExtra(Protocol.EXTRA_DESKTOP_IMAGE_PATH)
+                },
+                sysImagePath = when (which) {
+                    2 -> intent.getStringExtra(Protocol.EXTRA_LOCK_SYS_IMAGE_PATH)
+                    else -> intent.getStringExtra(Protocol.EXTRA_DESKTOP_SYS_IMAGE_PATH)
+                },
+                sysSubjectMaskPath = intent.getStringExtra(Protocol.EXTRA_SUBJECT_MASK_SYS_PATH),
+                lockscreenJson = intent.getStringExtra(Protocol.EXTRA_LOCKSCREEN_JSON),
+                templateEditorJson = intent.getStringExtra(Protocol.EXTRA_TEMPLATE_EDITOR_JSON),
+                scrollEnabled = if (intent.hasExtra(Protocol.EXTRA_DESKTOP_SCROLL_ENABLED)) {
+                    intent.getBooleanExtra(Protocol.EXTRA_DESKTOP_SCROLL_ENABLED, false)
+                } else null,
+                effectType = if (intent.hasExtra(
+                        if (which == 2) Protocol.EXTRA_LOCK_WALLPAPER_EFFECT_TYPE
+                        else Protocol.EXTRA_WALLPAPER_EFFECT_TYPE
+                    )) {
+                    intent.getIntExtra(
+                        if (which == 2) Protocol.EXTRA_LOCK_WALLPAPER_EFFECT_TYPE
+                        else Protocol.EXTRA_WALLPAPER_EFFECT_TYPE,
+                        0
+                    )
+                } else null,
+                which = which
+            )
+            log("PREPARE_WALLPAPER_EDIT: calling prepareForEdit which=$which imagePath=${item.imagePath} sysImagePath=${item.sysImagePath}")
+            WallpaperController(context).prepareForEdit(item)
+            log("PREPARE_WALLPAPER_EDIT: prepareForEdit done which=$which")
+            0
+        } catch (t: Throwable) {
+            log("PREPARE_WALLPAPER_EDIT failed: ${t.message}")
+            1
+        }
+        sendWallpaperResult(resultReceiver, result)
+    }
+
+    private fun restoreWallpaperEdit(context: Context, intent: Intent) {
+        val receiver = intent.getParcelableExtra(Protocol.EXTRA_RESULT_RECEIVER, ResultReceiver::class.java)
+        val id = intent.getStringExtra(Protocol.EXTRA_MODE_ID)
+        val result = runCatching {
+            require(id != null && WallpaperSnapshotFiles.isSnapshotId(id))
+            val dir = wallpaperSnapshotDir(id)
+            val restored = File(dir, "edit-restored")
+            if (!restored.isFile) {
+                val closed = File(dir, "edit-closed")
+                check(closed.createNewFile() || closed.isFile)
+                WallpaperController(context).restoreEditBaseline(dir)
+                check(restored.createNewFile())
+            }
+        }.onFailure { log("RESTORE_WALLPAPER_EDIT failed: ${it.message}") }
+        sendWallpaperResult(receiver, if (result.isSuccess) 0 else 1)
+    }
+
+    private fun sendWallpaperResult(receiver: ResultReceiver?, code: Int) {
+        runCatching { receiver?.send(code, null) }
+            .onFailure { log("Wallpaper bridge result delivery failed: ${it.message}") }
+    }
+
+    private fun pruneWallpaperSnapshots(
+        context: Context,
+        intent: Intent,
+        activeWallpaper: WallpaperConfig?
+    ) {
+        val receiver = intent.getParcelableExtra(Protocol.EXTRA_RESULT_RECEIVER, ResultReceiver::class.java)
+        runCatching {
+            val config = Settings.Global.getString(context.contentResolver, ModeStore.CONFIG_KEY) ?: return
+            ConfigParser.parseConfig(config)
+            val systemReferences = buildList {
+                activeWallpaper?.let { add(Json.encodeToString(WallpaperConfig.serializer(), it)) }
+                addAll(WallpaperController(context).snapshotReferenceTexts())
+            }
+            WallpaperSnapshotFiles.prune(wallpaperSnapshotRoot, systemReferences + config)
+
+            val appInfo = context.packageManager.getApplicationInfo(
+                Protocol.MODULE_PACKAGE, PackageManager.ApplicationInfoFlags.of(0)
+            )
+            val appRoot = File(appInfo.dataDir, "files/wallpapers")
+            val keep = WallpaperSnapshotFiles.ownedReferences(appRoot, systemReferences)
+            receiver?.send(0, Bundle().apply {
+                putStringArrayList(Protocol.EXTRA_WALLPAPER_KEEP_PATHS, keep)
+            })
+        }.onFailure { log("PRUNE_WALLPAPER_SNAPSHOTS failed: ${it.message}") }
+    }
+
+    private fun wallpaperSnapshotDir(id: String): File {
+        val dir = File(wallpaperSnapshotRoot, id)
+        require(dir.canonicalFile == dir.absoluteFile)
+        return dir
     }
 
     /**
@@ -411,11 +494,16 @@ class SystemModeHook(private val module: XposedModule) {
         val modeId = intent.getStringExtra(Protocol.EXTRA_MODE_ID) ?: "mode"
         // 预览快照写入共享目录，避免覆盖已保存的模式壁纸文件
         val previewOnly = intent.getBooleanExtra(Protocol.EXTRA_PREVIEW_ONLY, false)
+        val editBaseline = intent.getBooleanExtra(Protocol.EXTRA_EDIT_BASELINE, false)
         val userId = Process.myUid() / 100000
         val systemDir = File(Environment.getDataDirectory(), "system/users/$userId")
 
         val bundle = Bundle()
         try {
+            require(if (previewOnly) !editBaseline else WallpaperSnapshotFiles.isModeDirectory(modeId))
+            require(!editBaseline || WallpaperSnapshotFiles.isSnapshotId(modeId))
+            val editController = if (editBaseline) WallpaperController(context) else null
+            val lockFollowsHome = editController?.lockFollowsHomeForEdit()
             // 1. 锁屏样式 JSON（Settings.Secure）。
             //    设备实测 constant_lockscreen_info 为 null，真实数据在
             //    constant_template_editor_info（{"homeInfo":...,"lockscreenInfo":{...}}），
@@ -451,13 +539,13 @@ class SystemModeHook(private val module: XposedModule) {
             //      源图（全分辨率、保持原格式）到 system 可读目录
             //      （/data/system/hypermodes_backup/modes/），模式应用/复原时
             //      WallpaperController 从该路径 setStream，避免二次有损压缩。
-            val sysModeDir = File("/data/system/hypermodes_backup/modes", modeId)
+            val sysModeDir = wallpaperSnapshotDir(if (previewOnly) "preview" else modeId)
             sysModeDir.mkdirs()
             // 锁屏源图：无独立锁屏壁纸（跟随桌面）时回退到桌面源图，
             // 保证捕获始终有锁屏壁纸字节，保存后预览不会丢失锁屏图。
             val lockOrig = File(systemDir, "wallpaper_lock_orig")
                 .takeIf { it.exists() }
-                ?: File(systemDir, "wallpaper_orig").takeIf { it.exists() }
+                ?: File(systemDir, "wallpaper_orig").takeIf { lockFollowsHome != false && it.exists() }
                 // OS4: when the standard wallpaper files are missing, the real
                 // bitmap lives in the AOD template dir referenced by the editor
                 // JSON (wallpaperInfo.source).
@@ -518,9 +606,17 @@ class SystemModeHook(private val module: XposedModule) {
                 Protocol.EXTRA_WALLPAPER_CHANGED,
                 Settings.Secure.getString(resolver, "wallpaper_changed_2")
             )
+            if (editController != null) {
+                editController.captureEditBaseline(sysModeDir, checkNotNull(lockFollowsHome))
+                bundle.putBoolean(Protocol.EXTRA_EDIT_BASELINE, true)
+            }
             log("CAPTURE_WALLPAPER_SNAPSHOT: mode=$modeId preview=$previewOnly dir=${sysModeDir.absolutePath} lock=${lockOrig?.exists() == true} desktop=${desktopOrig?.exists() == true}")
         } catch (t: Throwable) {
             log("CAPTURE_WALLPAPER_SNAPSHOT failed: ${t.message}")
+            if (editBaseline) {
+                sendWallpaperResult(resultReceiver, 1)
+                return
+            }
         }
         sendBundleSafely(resultReceiver, bundle)
     }

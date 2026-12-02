@@ -1,11 +1,14 @@
 package com.banana.hypermodes.controlcenter
 
+import com.banana.hypermodes.data.ModeConfigSettings
+import com.banana.hypermodes.data.ModeConfigWriteResult
 import com.banana.hypermodes.systemserver.config.ConfigParser
+import com.banana.hypermodes.systemserver.config.FullConfig
 import com.banana.hypermodes.systemserver.config.ModeConfig
 
 interface FocusCardConfigStore {
     fun read(): String?
-    fun write(json: String): Boolean
+    fun compareAndSet(expected: String?, json: String): ModeConfigWriteResult
 }
 
 interface ObservableFocusCardConfigStore : FocusCardConfigStore {
@@ -30,67 +33,59 @@ class FocusCardStateRepository(
 ) {
     fun loadOrInitialize(): FocusCardSnapshot {
         val raw = store.read() ?: return unavailable(configValid = true)
-        val config = try {
-            ConfigParser.parseConfig(raw)
-        } catch (_: Exception) {
-            return unavailable(configValid = false)
-        }
+        val config = parseConfig(raw) ?: return unavailable(configValid = false)
 
         val snapshot = snapshotFrom(config)
-        val activeModeId = snapshot.activeModeId
-        if (activeModeId != null && config.lastModeId != activeModeId) {
-            return snapshotAfterWrite(
-                nextJson = ConfigParser.updateLastModeId(raw, activeModeId),
-                fallback = snapshot
-            )
+        if ((snapshot.activeModeId == null || config.lastModeId == snapshot.activeModeId) &&
+            (snapshot.displayedMode != null || config.modes.isEmpty())
+        ) {
+            return snapshot
         }
 
-        if (snapshot.displayedMode != null || config.modes.isEmpty()) return snapshot
-
-        val index = selector.select(config.modes.size).coerceIn(0, config.modes.lastIndex)
-        val selected = config.modes[index]
-        return snapshotAfterWrite(
-            nextJson = ConfigParser.updateLastModeId(raw, selected.id),
-            fallback = snapshot
-        )
+        val committed = update { latest ->
+            val latestSnapshot = snapshotFrom(latest)
+            if (latestSnapshot.activeModeId != null) {
+                latest.copy(lastModeId = latestSnapshot.activeModeId)
+            } else if (latestSnapshot.displayedMode == null && latest.modes.isNotEmpty()) {
+                val index = selector.select(latest.modes.size).coerceIn(0, latest.modes.lastIndex)
+                latest.copy(lastModeId = latest.modes[index].id)
+            } else {
+                latest
+            }
+        }
+        return if (committed) loadSnapshot() else snapshot
     }
 
-    fun activate(modeId: String): Boolean {
-        val raw = store.read() ?: return false
-        val config = try {
-            ConfigParser.parseConfig(raw)
-        } catch (_: Exception) {
-            return false
+    fun activate(modeId: String): Boolean = update { config ->
+        if (config.modes.none { it.id == modeId }) null
+        else config.copy(activeModeId = modeId, lastModeId = modeId)
+    }
+
+    fun deactivate(modeId: String? = store.read()?.let(::parseConfig)?.activeModeId): Boolean =
+        update { config ->
+            if (config.activeModeId == modeId) config.copy(activeModeId = null) else config
         }
 
-        if (config.modes.none { it.id == modeId }) return false
-
-        return store.write(ConfigParser.updateActiveModeId(raw, modeId))
-    }
-
-    fun deactivate(): Boolean {
-        val raw = store.read() ?: return false
-        try {
-            ConfigParser.parseConfig(raw)
-        } catch (_: Exception) {
-            return false
+    private fun update(transform: (FullConfig) -> FullConfig?): Boolean =
+        ModeConfigSettings.update(store::read, store::compareAndSet) { raw ->
+            val config = raw?.let(::parseConfig) ?: return@update null
+            val updated = transform(config) ?: return@update null
+            if (updated == config) raw else ConfigParser.serializeConfig(updated)
         }
 
-        return store.write(ConfigParser.updateActiveModeId(raw, null))
-    }
-
-    private fun snapshotAfterWrite(nextJson: String, fallback: FocusCardSnapshot): FocusCardSnapshot {
-        if (!store.write(nextJson)) return fallback
+    private fun loadSnapshot(): FocusCardSnapshot {
         val stored = store.read() ?: return unavailable(configValid = true)
-        val storedConfig = try {
-            ConfigParser.parseConfig(stored)
-        } catch (_: Exception) {
-            return unavailable(configValid = false)
-        }
-        return snapshotFrom(storedConfig)
+        val config = parseConfig(stored) ?: return unavailable(configValid = false)
+        return snapshotFrom(config)
     }
 
-    private fun snapshotFrom(config: com.banana.hypermodes.systemserver.config.FullConfig): FocusCardSnapshot {
+    private fun parseConfig(raw: String): FullConfig? = try {
+        ConfigParser.parseConfig(raw)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun snapshotFrom(config: FullConfig): FocusCardSnapshot {
         val byId = config.modes.associateBy { it.id }
         val active = config.activeModeId?.let(byId::get)
         if (active != null) {

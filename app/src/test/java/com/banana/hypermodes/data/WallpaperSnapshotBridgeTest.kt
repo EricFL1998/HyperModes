@@ -63,4 +63,20 @@ class WallpaperSnapshotBridgeTest {
         assertEquals(listOf<WallpaperSet?>(null, null), results)
         assertFalse(File(context.filesDir, "wallpapers/$firstId/lock_wallpaper.jpg").exists())
     }
+
+    @Test
+    fun `an older system bridge cannot authorize staging without a recorded baseline`() {
+        val context = RecordingContext()
+        val results = mutableListOf<WallpaperSnapshotBridge.EditBaseline?>()
+        WallpaperSnapshotBridge.captureForEdit(context) { results.add(it) }
+        val request = context.sent.single()
+        val receiver = request.getParcelableExtra(Protocol.EXTRA_RESULT_RECEIVER, ResultReceiver::class.java)!!
+        receiver.send(0, Bundle().apply {
+            putString(Protocol.EXTRA_LOCK_SYS_IMAGE_PATH, "/old-bridge/lock.jpg")
+            putString(Protocol.EXTRA_DESKTOP_SYS_IMAGE_PATH, "/old-bridge/home.jpg")
+        })
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf<WallpaperSnapshotBridge.EditBaseline?>(null), results)
+    }
 }

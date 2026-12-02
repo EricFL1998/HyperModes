@@ -6,10 +6,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.provider.Settings
 import android.util.AtomicFile
 import android.util.Log
-import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.protocol.Protocol
+import com.banana.hypermodes.systemserver.config.ConfigParser
+import com.banana.hypermodes.utils.HyperLog
 import java.io.File
 import java.util.UUID
 
@@ -24,6 +26,8 @@ import java.util.UUID
  * unavailable (module disabled or an older build).
  */
 object WallpaperSnapshotBridge {
+
+    internal data class EditBaseline(val id: String, val preview: WallpaperSet)
 
     private fun previewDir(context: Context): File =
         File(File(context.filesDir, "wallpapers"), "preview")
@@ -82,7 +86,7 @@ object WallpaperSnapshotBridge {
      * and lock-screen style.
      */
     fun captureCurrent(context: Context, onResult: (WallpaperSet?) -> Unit) {
-        captureInternal(context, modeId = "preview", previewOnly = true, onResult)
+        captureInternal(context, modeId = "preview", previewOnly = true, onResult = onResult)
     }
 
     /** Capture into a mode-specific dir; used after the user edits wallpaper in
@@ -90,7 +94,72 @@ object WallpaperSnapshotBridge {
     fun capture(context: Context, modeId: String, onResult: (WallpaperSet?) -> Unit) {
         val snapshotId = "snapshot-${UUID.randomUUID()}"
         HyperLog.i("WallpaperSnapshotBridge", "capture mode=$modeId snapshot=$snapshotId")
-        captureInternal(context, modeId = snapshotId, previewOnly = false, onResult)
+        captureInternal(context, modeId = snapshotId, previewOnly = false, onResult = onResult)
+    }
+
+    /** A fresh snapshot plus a durable, system-owned rollback baseline. */
+    internal fun captureForEdit(context: Context, onResult: (EditBaseline?) -> Unit) {
+        val id = "snapshot-${UUID.randomUUID()}"
+        captureInternal(context, id, previewOnly = false, editBaseline = true) { snapshot ->
+            onResult(snapshot?.let { EditBaseline(id, it) })
+        }
+    }
+
+    internal fun restoreEdit(context: Context, id: String, onDone: (Boolean) -> Unit) {
+        val handler = Handler(Looper.getMainLooper())
+        var delivered = false
+        fun deliver(result: Boolean) {
+            if (delivered) return
+            delivered = true
+            onDone(result)
+        }
+        val timeout = Runnable { deliver(false) }
+        val receiver = object : ResultReceiver(handler) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                handler.removeCallbacks(timeout)
+                deliver(resultCode == 0)
+            }
+        }
+        handler.postDelayed(timeout, 20000)
+        try {
+            context.sendBroadcast(Intent(Protocol.ACTION_RESTORE_WALLPAPER_EDIT).apply {
+                setPackage(Protocol.FRAMEWORK_PACKAGE)
+                putExtra(Protocol.EXTRA_MODE_ID, id)
+                putExtra(Protocol.EXTRA_RESULT_RECEIVER, receiver)
+            })
+        } catch (e: Exception) {
+            handler.removeCallbacks(timeout)
+            Log.w("WallpaperSnapshotBridge", "Could not request wallpaper recovery", e)
+            handler.post { deliver(false) }
+        }
+    }
+
+    /** Called only while there is no editing or recovery session. Recent captures are retained. */
+    internal fun pruneOrphans(context: Context) {
+        if (WallpaperEditRecovery.get(context).hasPending()) return
+        val appContext = context.applicationContext
+        val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
+            override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                if (resultCode != 0 || WallpaperEditRecovery.get(appContext).hasPending()) return
+                val systemReferences = resultData?.getStringArrayList(Protocol.EXTRA_WALLPAPER_KEEP_PATHS) ?: return
+                Thread({
+                    runCatching {
+                        val config = Settings.Global.getString(appContext.contentResolver, ModeStore.CONFIG_KEY)
+                            ?: return@runCatching
+                        ConfigParser.parseConfig(config)
+                        WallpaperSnapshotFiles.prune(
+                            File(appContext.filesDir, "wallpapers"), systemReferences + config
+                        )
+                    }.onFailure { Log.w("WallpaperSnapshotBridge", "Could not prune app wallpapers", it) }
+                }, "wallpaper-snapshot-cleanup").start()
+            }
+        }
+        runCatching {
+            appContext.sendBroadcast(Intent(Protocol.ACTION_PRUNE_WALLPAPER_SNAPSHOTS).apply {
+                setPackage(Protocol.FRAMEWORK_PACKAGE)
+                putExtra(Protocol.EXTRA_RESULT_RECEIVER, receiver)
+            })
+        }.onFailure { Log.w("WallpaperSnapshotBridge", "Could not request wallpaper cleanup", it) }
     }
 
     /**
@@ -100,7 +169,7 @@ object WallpaperSnapshotBridge {
      * @param item 模式已保存的 WallpaperItem（lock 或 desktop）
      * @param onDone 预置完成后回调（主线程）；成功返回 true，超时返回 false。
      */
-    fun prepareEdit(context: Context, item: WallpaperItem, onDone: (Boolean) -> Unit) {
+    private fun prepareEdit(context: Context, item: WallpaperItem, editId: String?, onDone: (Boolean) -> Unit) {
         HyperLog.i("WallpaperSnapshotBridge", "prepareEdit: which=${item.which} imagePath=${item.imagePath} sysImagePath=${item.sysImagePath}")
         val handler = Handler(Looper.getMainLooper())
         var delivered = false
@@ -127,6 +196,7 @@ object WallpaperSnapshotBridge {
                 Intent(Protocol.ACTION_PREPARE_WALLPAPER_EDIT).apply {
                     setPackage(Protocol.FRAMEWORK_PACKAGE)
                     putExtra(Protocol.EXTRA_RESULT_RECEIVER, receiver)
+                    if (editId != null) putExtra(Protocol.EXTRA_MODE_ID, editId)
                     putExtra(Protocol.EXTRA_WHICH, item.which)
                     when (item.which) {
                         2 -> putExtra(Protocol.EXTRA_LOCK_IMAGE_PATH, item.imagePath)
@@ -163,6 +233,7 @@ object WallpaperSnapshotBridge {
         context: Context,
         modeId: String,
         previewOnly: Boolean,
+        editBaseline: Boolean = false,
         onResult: (WallpaperSet?) -> Unit
     ) {
         HyperLog.i("WallpaperSnapshotBridge", "captureInternal: modeId=$modeId previewOnly=$previewOnly")
@@ -175,13 +246,15 @@ object WallpaperSnapshotBridge {
         }
         val timeout = Runnable { deliver(null) }
         // 解码压缩壁纸 + 跨进程回传需要时间，放宽到 5s
-        handler.postDelayed(timeout, 5000)
+        handler.postDelayed(timeout, if (editBaseline) 15000 else 5000)
 
         val receiver = object : ResultReceiver(handler) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                 if (delivered) return
                 handler.removeCallbacks(timeout)
-                val result = if (resultCode == 0) {
+                val result = if (resultCode == 0 &&
+                    (!editBaseline || resultData?.getBoolean(Protocol.EXTRA_EDIT_BASELINE) == true)
+                ) {
                     try {
                         parse(context, resultData, modeId, previewOnly)
                     } catch (e: Exception) {
@@ -198,6 +271,7 @@ object WallpaperSnapshotBridge {
                     setPackage(Protocol.FRAMEWORK_PACKAGE)
                     putExtra(Protocol.EXTRA_MODE_ID, modeId)
                     putExtra(Protocol.EXTRA_PREVIEW_ONLY, previewOnly)
+                    if (editBaseline) putExtra(Protocol.EXTRA_EDIT_BASELINE, true)
                     putExtra(Protocol.EXTRA_RESULT_RECEIVER, receiver)
                 }
             )
@@ -315,6 +389,7 @@ object WallpaperSnapshotBridge {
         context: Context,
         set: WallpaperSet,
         which: Int,
+        editId: String? = null,
         onDone: (Boolean) -> Unit
     ) {
         HyperLog.i("WallpaperSnapshotBridge", "prepareEditSet: which=$which")
@@ -336,7 +411,7 @@ object WallpaperSnapshotBridge {
             }
         }
         // 另一侧即使未保存也要预置为当前系统值，防止编辑器把它重置为默认。
-        items.forEach { prepareEdit(context, it, checkDone) }
+        items.forEach { prepareEdit(context, it, editId, checkDone) }
     }
 
     /** preview 模式缓存壁纸特效类型，供 readCachedCurrent 立即使用。 */

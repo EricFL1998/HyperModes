@@ -26,4 +26,5 @@
     <string name="location_picker_error">The selected location could not be read.</string>
     <string name="intent_save_error">Could not save changes to imported intents.</string>
     <string name="wallpaper_edit_error">Could not open the wallpaper editor.</string>
+    <string name="wallpaper_recovery_error">Could not restore the original wallpaper. HyperModes will retry when reopened.</string>
 </resources>

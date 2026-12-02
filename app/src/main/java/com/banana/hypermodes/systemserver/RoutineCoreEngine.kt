@@ -8,10 +8,12 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import com.banana.hypermodes.data.ModeConfigSettings
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.systemserver.config.ModeConfig
 import com.banana.hypermodes.systemserver.config.ModeType
 import com.banana.hypermodes.systemserver.config.ConfigParser
+import com.banana.hypermodes.systemserver.config.FullConfig
 import com.banana.hypermodes.systemserver.executor.ModeActionExecutor
 import com.banana.hypermodes.systemserver.trigger.BedtimeListener
 import com.banana.hypermodes.systemserver.trigger.BedtimeReconciler
@@ -108,6 +110,7 @@ class RoutineCoreEngine private constructor() {
         } else if (!isPackageInstalled(context, com.banana.hypermodes.protocol.Protocol.MODULE_PACKAGE)) {
             log("Engine is RUNNING but package missing on boot, triggering shutdown")
             // Initialize mainHandler first so shutdown can post to it
+            systemContext = context
             mainHandler = Handler(Looper.getMainLooper())
             shutdownForPackageRemoval()
             return
@@ -146,7 +149,7 @@ class RoutineCoreEngine private constructor() {
     private fun restoreActiveIcon(context: Context) {
         try {
             // Parse config to find the active mode's icon
-            val json = Settings.Global.getString(context.contentResolver, CONFIG_KEY)
+            val json = ModeConfigSettings.read(context)
             if (json.isNullOrBlank()) return
 
             val config = ConfigParser.parseConfig(json)
@@ -218,7 +221,7 @@ class RoutineCoreEngine private constructor() {
         }
 
         try {
-            val json = Settings.Global.getString(context.contentResolver, CONFIG_KEY)
+            val json = ModeConfigSettings.read(context)
             if (json.isNullOrBlank()) {
                 log("No config found in Settings.Global[$CONFIG_KEY] - treating as empty")
                 // treat as empty config: cancel schedules and revert current mode
@@ -262,7 +265,7 @@ class RoutineCoreEngine private constructor() {
             // reconciling against it below would instantly tear the mode back
             // down and record a bogus manual dismiss. Bail out instead — the
             // activation's observer echo reloads us with a fresh parse.
-            val latestJson = Settings.Global.getString(context.contentResolver, CONFIG_KEY)
+            val latestJson = ModeConfigSettings.read(context)
             if (latestJson != json) {
                 log("Config changed during manager sync (trigger fired) - deferring to reload")
                 return
@@ -281,11 +284,6 @@ class RoutineCoreEngine private constructor() {
                     val mode = allModes.find { it.id == config.activeModeId }
                     if (mode != null) {
                         log("Activating mode from config: ${mode.name}")
-                        // Set current state BEFORE clearing the dismiss record: the clear
-                        // persists via updateActiveModeInSettings(currentActiveMode?.id), and
-                        // while currentActiveMode is still null that write carries
-                        // activeModeId=null — its observer echo reads as a manual
-                        // deactivation and instantly tears the mode back down.
                         currentActiveMode = mode
                         currentModeActivatedAt = System.currentTimeMillis()
                         clearDismissRecord(mode.id)
@@ -330,10 +328,12 @@ class RoutineCoreEngine private constructor() {
                         dismissedScheduledModes[activeMode.id] = now
                         log("Recorded manual dismiss for mode ${activeMode.id} at timestamp $now (from config change)")
 
-                        // Persist the dismissal record back to Settings.Global so it survives reboot.
-                        // Only do this if the incoming config didn't already have it (to avoid loop).
-                        if (config.dismissedModes[activeMode.id] != now) {
-                            updateActiveModeInSettings(null)
+                        commitConfig { latest ->
+                            if (latest.activeModeId != null || latest.modes.none { it.id == activeMode.id }) {
+                                return@commitConfig null
+                            }
+                            val existing = latest.dismissedModes[activeMode.id] ?: 0L
+                            latest.copy(dismissedModes = latest.dismissedModes + (activeMode.id to maxOf(now, existing)))
                         }
 
                         // Manual bedtime dismiss via Settings.Global: command routing
@@ -376,16 +376,25 @@ class RoutineCoreEngine private constructor() {
             log("Cannot activate mode: engine is REMOVED")
             return
         }
-        val mode = allModes.find { it.id == modeId }
-        if (mode == null) {
-            log("Cannot activate mode: mode not found: $modeId")
-            return
-        }
-
         if (currentActiveMode?.id == modeId) {
             log("Mode already active: $modeId")
             return
         }
+        var selectedMode: ModeConfig? = null
+        if (!commitConfig { config ->
+                selectedMode = config.modes.find { it.id == modeId } ?: return@commitConfig null
+                config.copy(
+                    activeModeId = modeId,
+                    lastModeId = modeId,
+                    dismissedModes = config.dismissedModes - modeId
+                )
+            }
+        ) {
+            log("Cannot activate mode: config commit rejected for $modeId")
+            return
+        }
+        val mode = selectedMode ?: return
+        dismissedScheduledModes.remove(modeId)
 
         log("Activating mode: ${mode.name} (id=$modeId)")
 
@@ -399,15 +408,6 @@ class RoutineCoreEngine private constructor() {
         currentActiveMode = mode
         currentModeActivatedAt = System.currentTimeMillis()
         modeActionExecutor?.applyMode(mode)
-
-        // Persist active mode to Settings.Global
-        updateActiveModeInSettings(modeId)
-
-        // Clear dismiss record AFTER the new state is in place: clearing triggers
-        // its own updateActiveModeInSettings(currentActiveMode?.id) write, and while
-        // currentActiveMode was still the old value that write carried a stale
-        // activeModeId — the observer echo then deactivated what we just activated.
-        clearDismissRecord(modeId)
 
         broadcastModeState(modeId)
 
@@ -450,21 +450,32 @@ class RoutineCoreEngine private constructor() {
             }
         }
 
-        // Revert mode actions
+        val dismissedAt = if (isManualDismiss && (mode.type == ModeType.SCHEDULED || mode.type == ModeType.BEDTIME)) {
+            System.currentTimeMillis()
+        } else {
+            null
+        }
+        if (!commitConfig { config ->
+                if (config.activeModeId != modeId) return@commitConfig null
+                val dismissals = if (dismissedAt == null) config.dismissedModes
+                    else config.dismissedModes + (modeId to dismissedAt)
+                config.copy(activeModeId = null, dismissedModes = dismissals)
+            }
+        ) {
+            log("Cannot deactivate mode: config commit rejected for $modeId")
+            return
+        }
+
         modeActionExecutor?.revertMode(mode)
 
         currentActiveMode = null
         currentModeActivatedAt = 0L
 
-        // Record dismiss timestamp ONLY for manual dismissals of scheduled or bedtime modes
-        if (isManualDismiss && (mode.type == ModeType.SCHEDULED || mode.type == ModeType.BEDTIME)) {
-            val now = System.currentTimeMillis()
-            dismissedScheduledModes[modeId] = now
-            log("Recorded manual dismiss for mode $modeId at timestamp $now")
+        if (dismissedAt != null) {
+            dismissedScheduledModes[modeId] = dismissedAt
+            log("Recorded manual dismiss for mode $modeId at timestamp $dismissedAt")
         }
 
-        // Clear active mode from Settings.Global
-        updateActiveModeInSettings(null)
         broadcastModeState(null)
 
         // Reschedule alarms (next occurrence after deactivation)
@@ -473,28 +484,13 @@ class RoutineCoreEngine private constructor() {
         log("Mode deactivated successfully: ${mode.name}")
     }
 
-    /**
-     * Update the active mode ID and dismissal records in Settings.Global.
-     * This keeps the persisted config in sync with runtime state.
-     *
-     * @param modeId Mode ID to set as active, or null to clear
-     */
-    private fun updateActiveModeInSettings(modeId: String?) {
-        val context = systemContext ?: return
-
-        try {
-            val currentJson = Settings.Global.getString(context.contentResolver, CONFIG_KEY)
-            if (currentJson.isNullOrBlank()) {
-                log("Cannot update active mode: no config in Settings.Global")
-                return
-            }
-
-            val updated = ConfigParser.updateActiveModeId(currentJson, modeId, dismissedScheduledModes)
-            Settings.Global.putString(context.contentResolver, CONFIG_KEY, updated)
-            log("Updated state in Settings.Global (activeModeId=${modeId ?: "null"}, dismissals=${dismissedScheduledModes.size})")
+    private fun commitConfig(transform: (FullConfig) -> FullConfig?): Boolean {
+        val context = systemContext ?: return false
+        return try {
+            ModeConfigSettings.updateConfig(context, transform)
         } catch (e: Exception) {
-            log("Failed to update active mode: ${e.message}")
-            e.printStackTrace()
+            log("Failed to commit mode config: ${e.message}")
+            false
         }
     }
 
@@ -652,9 +648,7 @@ class RoutineCoreEngine private constructor() {
 
         // Clean up old dismiss records (older than 24 hours)
         if (System.currentTimeMillis() - dismissTime > 24 * 60 * 60 * 1000) {
-            dismissedScheduledModes.remove(modeId)
-            // Persist the removal
-            updateActiveModeInSettings(currentActiveMode?.id)
+            clearDismissRecord(modeId)
             return false
         }
 
@@ -666,10 +660,14 @@ class RoutineCoreEngine private constructor() {
      * Called by ScheduledModeManager when the mode is activated by schedule.
      */
     fun clearDismissRecord(modeId: String) {
-        if (dismissedScheduledModes.remove(modeId) != null) {
-            log("Cleared dismiss record for mode $modeId (new period started)")
-            // Persist the removal
-            updateActiveModeInSettings(currentActiveMode?.id)
+        val dismissedAt = dismissedScheduledModes.remove(modeId) ?: return
+        log("Cleared dismiss record for mode $modeId (new period started)")
+        commitConfig { config ->
+            if (config.dismissedModes[modeId] == dismissedAt) {
+                config.copy(dismissedModes = config.dismissedModes - modeId)
+            } else {
+                config
+            }
         }
     }
 
@@ -774,8 +772,11 @@ class RoutineCoreEngine private constructor() {
         val context = systemContext
         if (context != null) {
             try {
-                Settings.Global.putString(context.contentResolver, CONFIG_KEY, null)
-                log("Removed global config from Settings.Global")
+                if (ModeConfigSettings.clear(context)) {
+                    log("Removed global config from Settings.Global")
+                } else {
+                    log("Global config removal was not committed")
+                }
             } catch (e: Exception) {
                 log("Failed to remove global config: ${e.message}")
             }
@@ -790,7 +791,7 @@ class RoutineCoreEngine private constructor() {
 
     companion object {
         private const val TAG = "RoutineCoreEngine"
-        private const val CONFIG_KEY = "pixel_routines_full_config"
+        private const val CONFIG_KEY = ModeConfigSettings.KEY
 
         @Volatile
         private var instance: RoutineCoreEngine? = null

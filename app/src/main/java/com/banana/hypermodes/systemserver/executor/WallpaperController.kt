@@ -6,10 +6,11 @@ import android.content.Context
 import android.os.Environment
 import android.os.Process
 import android.provider.Settings
-import android.util.Log
+import android.util.AtomicFile
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.systemserver.config.WallpaperConfig
 import com.banana.hypermodes.systemserver.config.WallpaperItemConfig
+import org.json.JSONObject
 import java.io.File
 
 /**
@@ -126,6 +127,101 @@ class WallpaperController(private val context: Context) {
 
     /** 是否有任何子项被应用过（用于退出模式时判断是否需要 restore）。 */
     fun hasApplied(): Boolean = lockBackupDir.exists() || desktopBackupDir.exists()
+
+    /** A bitmap backup cannot restore an arbitrary live wallpaper component. */
+    fun lockFollowsHomeForEdit(): Boolean {
+        check(!isUnsupportedLiveWallpaper(WallpaperManager.FLAG_SYSTEM) &&
+            !isUnsupportedLiveWallpaper(WallpaperManager.FLAG_LOCK)) {
+            "Cannot safely edit over a live wallpaper"
+        }
+        return wallpaperManager.getWallpaperId(WallpaperManager.FLAG_LOCK) < 0
+    }
+
+    private fun isUnsupportedLiveWallpaper(which: Int): Boolean {
+        val info = wallpaperManager.getWallpaperInfo(which) ?: return false
+        // MIUI uses this component for regular static lock images as well.
+        return which != WallpaperManager.FLAG_LOCK ||
+            info.component.flattenToShortString() !=
+            "com.miui.miwallpaper/.wallpaperservice.MiuiKeyguardPictorialWallpaper"
+    }
+
+    fun captureEditBaseline(dir: File, lockFollowsHome: Boolean) {
+        require(File(dir, "desktop_wallpaper.jpg").length() > 0L)
+        require(lockFollowsHome || File(dir, "lock_wallpaper.jpg").length() > 0L)
+        val secure = JSONObject().apply {
+            editSettingsKeys().forEach { key -> put(key, getSecure(key) ?: JSONObject.NULL) }
+        }
+        val hasMask = subjectMaskFile.isFile
+        if (hasMask) copyFile(subjectMaskFile, File(dir, "edit-subject-mask"))
+        val metadata = JSONObject().apply {
+            put("lockFollowsHome", lockFollowsHome)
+            put("hasMask", hasMask)
+            put("secure", secure)
+        }.toString().toByteArray(Charsets.UTF_8)
+        val journal = AtomicFile(File(dir, "edit-baseline.json"))
+        val stream = journal.startWrite()
+        try {
+            stream.write(metadata)
+            journal.finishWrite(stream)
+        } catch (e: Exception) {
+            journal.failWrite(stream)
+            throw e
+        }
+        check(journal.readFully().contentEquals(metadata))
+    }
+
+    @SuppressLint("MissingPermission") // Runs in system_server with SET_WALLPAPER.
+    fun restoreEditBaseline(dir: File) {
+        val original = JSONObject(AtomicFile(File(dir, "edit-baseline.json")).readFully().toString(Charsets.UTF_8))
+        val lockFollowsHome = original.getBoolean("lockFollowsHome")
+        val secure = original.getJSONObject("secure")
+        val desktop = File(dir, "desktop_wallpaper.jpg")
+        val lock = File(dir, "lock_wallpaper.jpg")
+        val mask = File(dir, "edit-subject-mask")
+        val hasMask = original.getBoolean("hasMask")
+        require(desktop.length() > 0L && (lockFollowsHome || lock.length() > 0L))
+        require(!hasMask || mask.length() > 0L)
+        require(editSettingsKeys().all(secure::has))
+
+        setWallpaperStream(desktop, WallpaperManager.FLAG_SYSTEM,
+            force = isUnsupportedLiveWallpaper(WallpaperManager.FLAG_SYSTEM))
+        if (lockFollowsHome) {
+            if (wallpaperManager.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0) {
+                wallpaperManager.clear(WallpaperManager.FLAG_LOCK)
+            }
+        } else {
+            setWallpaperStream(lock, WallpaperManager.FLAG_LOCK,
+                force = isUnsupportedLiveWallpaper(WallpaperManager.FLAG_LOCK))
+        }
+        if (hasMask) {
+            copyFile(mask, subjectMaskFile)
+        } else {
+            check(!subjectMaskFile.exists() || subjectMaskFile.delete())
+        }
+        for (key in editSettingsKeys()) {
+            val value = if (secure.isNull(key)) null else secure.getString(key)
+            check(Settings.Secure.putString(context.contentResolver, key, value)) {
+                "Could not restore wallpaper setting $key"
+            }
+        }
+    }
+
+    /** Current editor state and mode rollback backups may hold paths inside the snapshot root. */
+    fun snapshotReferenceTexts(): List<String> = buildList {
+        addAll(editSettingsKeys().mapNotNull(::getSecure))
+        for (key in editSettingsKeys()) {
+            for (dir in listOf(lockBackupDir, desktopBackupDir)) {
+                val backup = File(dir, key)
+                if (backup.isFile) add(backup.readText())
+            }
+        }
+    }
+
+    private fun editSettingsKeys(): List<String> = listOf(
+        KEY_LOCKSCREEN_INFO, KEY_TEMPLATE_EDITOR_INFO, KEY_DEFAULT_LOCKSCREEN_INFO,
+        KEY_LOCKSCREEN_INFO_VERSION, KEY_DESKTOP_SCROLL, KEY_WALLPAPER_EFFECT_1,
+        KEY_WALLPAPER_EFFECT_2, KEY_WALLPAPER_CHANGED
+    ) + AOD_STYLE_KEYS
 
     /**
      * 为官方编辑器预置起始样式：把模式已保存的单个子项（锁屏/桌面）写入系统，
@@ -362,8 +458,8 @@ class WallpaperController(private val context: Context) {
      * 重新 setStream 导致系统"最近使用"壁纸历史无限增长。
      */
     @SuppressLint("MissingPermission") // Wallpaper changes run in system_server with SET_WALLPAPER.
-    private fun setWallpaperStream(src: File, which: Int) {
-        if (sameAsCurrent(src, which)) {
+    private fun setWallpaperStream(src: File, which: Int, force: Boolean = false) {
+        if (!force && sameAsCurrent(src, which)) {
             log("setWallpaperStream: skip (content identical, which=$which)")
             return
         }

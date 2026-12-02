@@ -1,6 +1,7 @@
 package com.banana.hypermodes.controlcenter
 
 import com.banana.hypermodes.systemserver.config.ConfigParser
+import com.banana.hypermodes.data.ModeConfigWriteResult
 import com.banana.hypermodes.systemserver.config.DisplayConfig
 import com.banana.hypermodes.systemserver.config.DndLevel
 import com.banana.hypermodes.systemserver.config.FullConfig
@@ -152,6 +153,25 @@ class FocusCardStateRepositoryTest {
     }
 
     @Test
+    fun `activation retains a concurrent mode removal`() {
+        val initial = configJson(activeModeId = null, lastModeId = "work")
+        val store = object : FakeStore(initial) {
+            override fun read(): String? {
+                val snapshot = super.read()
+                if (snapshot == initial) {
+                    val latest = ConfigParser.parseConfig(initial)
+                    json = ConfigParser.serializeConfig(latest.copy(modes = latest.modes.take(1)))
+                }
+                return snapshot
+            }
+        }
+        val repository = repository(store)
+
+        assertFalse(repository.activate("focus"))
+        assertEquals(listOf("work"), repository.loadOrInitialize().modes.map { it.id })
+    }
+
+    @Test
     fun `failed activate keeps persisted inactive snapshot authoritative`() {
         val store = FailingWriteStore(configJson(activeModeId = null, lastModeId = "work"))
         val repository = repository(store)
@@ -239,17 +259,18 @@ class FocusCardStateRepositoryTest {
 
         override fun read(): String? = json
 
-        override fun write(json: String): Boolean {
-            writes += json
+        override fun compareAndSet(expected: String?, json: String): ModeConfigWriteResult {
+            if (this.json != expected) return ModeConfigWriteResult.CONFLICT
+            if (this.json != json) writes += json
             this.json = json
-            return true
+            return ModeConfigWriteResult.WRITTEN
         }
     }
 
     private class FailingWriteStore(json: String?) : FakeStore(json) {
-        override fun write(json: String): Boolean {
+        override fun compareAndSet(expected: String?, json: String): ModeConfigWriteResult {
             writes += json
-            return false
+            return ModeConfigWriteResult.FAILED
         }
     }
 }

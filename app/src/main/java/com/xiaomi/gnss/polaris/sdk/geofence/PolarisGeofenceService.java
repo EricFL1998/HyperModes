@@ -2,6 +2,7 @@ package com.xiaomi.gnss.polaris.sdk.geofence;
 
 import android.content.ComponentName;
 import android.location.Location;
+import android.os.Bundle;
 import com.xiaomi.gnss.polaris.geofence.MiGeofence;
 import com.xiaomi.gnss.polaris.sdk.IChildService;
 import com.xiaomi.gnss.polaris.sdk.exception.PolarisException;
@@ -24,6 +25,8 @@ public interface PolarisGeofenceService extends IChildService {
     String getVendorVersion() throws PolarisException;
 
     List<MiGeofence> listGeofence() throws PolarisException;
+
+    Bundle getAllGeofenceStatus() throws PolarisException;
 
     void registerComponent(ComponentName componentName) throws PolarisException;
 

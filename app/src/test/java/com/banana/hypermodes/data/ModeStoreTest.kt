@@ -2,9 +2,13 @@ package com.banana.hypermodes.data
 
 import android.content.Context
 import android.provider.Settings
+import com.banana.hypermodes.bridge.ModeControlBridge
 import com.banana.hypermodes.systemserver.config.ConfigParser
 import com.banana.hypermodes.systemserver.config.FullConfig
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,6 +20,10 @@ import org.robolectric.annotation.Config
 class ModeStoreTest {
 
     private val context: Context = RuntimeEnvironment.getApplication()
+    private val provider = ModeConfigTestProvider(context)
+
+    @Before
+    fun installProvider() = provider.install()
 
     private fun workMode() = Mode(
         id = "custom_work",
@@ -69,5 +77,55 @@ class ModeStoreTest {
         val restored = ModeStore.load(context) { emptyList() }
         assertEquals(listOf(existing.icon, camera.icon), restored.map { it.icon })
         assertEquals("ic_stat_movie", restored.last().statusIcon)
+    }
+
+    @Test
+    fun `mode edits preserve activation and dismissal written between read and commit`() {
+        assertTrue(ModeStore.save(context, listOf(workMode())))
+        provider.beforeNextCommit = {
+            val latest = ConfigParser.parseConfig(storedConfig())
+            Settings.Global.putString(
+                context.contentResolver,
+                ModeStore.CONFIG_KEY,
+                ConfigParser.serializeConfig(latest.copy(
+                    activeModeId = "custom_work",
+                    lastModeId = "custom_work",
+                    dismissedModes = mapOf("bedtime" to 42L)
+                ))
+            )
+        }
+
+        assertTrue(ModeStore.save(context, listOf(workMode().copy(name = "Renamed Work"))))
+
+        val stored = ConfigParser.parseConfig(storedConfig())
+        assertEquals("custom_work", stored.activeModeId)
+        assertEquals("custom_work", stored.lastModeId)
+        assertEquals(mapOf("bedtime" to 42L), stored.dismissedModes)
+        assertEquals("Renamed Work", stored.modes.single().name)
+    }
+
+    @Test
+    fun `save reports a missing commit authority and preserves the stored config`() {
+        assertTrue(ModeStore.save(context, listOf(workMode())))
+        provider.available = false
+
+        assertFalse(ModeStore.save(context, listOf(workMode().copy(name = "Renamed Work"))))
+
+        assertEquals("Work", ConfigParser.parseConfig(storedConfig()).modes.single().name)
+    }
+
+    @Test
+    fun `deleting a concurrently activated mode clears its active id`() {
+        assertTrue(ModeStore.save(context, listOf(workMode())))
+        provider.beforeNextCommit = {
+            assertTrue(ModeControlBridge.activateMode(context, "custom_work"))
+        }
+
+        assertTrue(ModeStore.save(context, emptyList()))
+
+        val stored = ConfigParser.parseConfig(storedConfig())
+        assertEquals(emptyList<Mode>(), ModeStore.load(context) { listOf(workMode()) })
+        assertEquals(null, stored.activeModeId)
+        assertEquals("custom_work", stored.lastModeId)
     }
 }

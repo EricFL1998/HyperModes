@@ -20,6 +20,7 @@ import com.xiaomi.gnss.polaris.geofence.MiGeofence
 import com.xiaomi.gnss.polaris.sdk.PolarisManager
 import com.xiaomi.gnss.polaris.sdk.exception.PolarisException
 import com.xiaomi.gnss.polaris.sdk.geofence.PolarisGeofenceService
+import java.util.UUID
 
 /**
  * ContentProvider-based proxy for Polaris SDK.
@@ -44,6 +45,7 @@ class PolarisProxyProvider : ContentProvider() {
     private var isConnected = false
     
     private val liveById = mutableMapOf<String, PolarisFenceSpec>()
+    private var connectionSession: String? = null
     private var lastInitAttemptTime = -MIN_INIT_INTERVAL_MS
     private var initInProgress = false
     private var initAttemptCount = 0
@@ -71,6 +73,7 @@ class PolarisProxyProvider : ContentProvider() {
             PolarisProxyContract.METHOD_REMOVE_GEOFENCE -> synchronized(lock) { handleRemoveGeofence(extras) }
             PolarisProxyContract.METHOD_CLEAR_ALL -> synchronized(lock) { handleClearAll() }
             PolarisProxyContract.METHOD_IS_CONNECTED -> handleIsConnected()
+            PolarisProxyContract.METHOD_FENCE_STATUSES -> synchronized(lock) { handleFenceStatuses() }
             else -> {
                 Log.w(TAG, "Unknown method: $method")
                 Bundle().apply {
@@ -185,6 +188,7 @@ class PolarisProxyProvider : ContentProvider() {
                 polarisManager = manager
                 geofenceService = geoService
                 isConnected = true
+                connectionSession = UUID.randomUUID().toString()
             }
 
             HyperLog.i(TAG, "===== Polaris Connected Successfully! (Attempt #$initAttemptCount) =====")
@@ -247,7 +251,11 @@ class PolarisProxyProvider : ContentProvider() {
                 setConfidence(confidence)
             }
 
-            service.addGeofence(miGeofence)
+            val existing = runCatching { service.getGeofence(fenceId) }.getOrNull()
+            when {
+                existing == null -> service.addGeofence(miGeofence)
+                !MiGeofence.equalsSettings(miGeofence, existing) -> service.updateGeofence(miGeofence)
+            }
 
             liveById[fenceId] = PolarisFenceSpec(
                 fenceId = fenceId,
@@ -313,16 +321,39 @@ class PolarisProxyProvider : ContentProvider() {
         return Bundle().apply { putBoolean(PolarisProxyContract.RESULT_SUCCESS, true) }
     }
 
-    private fun handleIsConnected(): Bundle {
-        val connected = synchronized(lock) { refreshConnectionLocked() }
-        
-        return Bundle().apply {
+    private fun handleIsConnected(): Bundle = synchronized(lock) {
+        val connected = refreshConnectionLocked()
+        Bundle().apply {
             putBoolean(PolarisProxyContract.RESULT_SUCCESS, true)
             putBoolean(PolarisProxyContract.RESULT_IS_CONNECTED, connected)
-            if (!connected) {
+            if (connected) {
+                putString(PolarisProxyContract.RESULT_CONNECTION_SESSION, connectionSession)
+            } else {
                 putString(PolarisProxyContract.RESULT_ERROR_MSG, 
                     "Not connected. Attempted init $initAttemptCount time(s)")
             }
+        }
+    }
+
+    private fun handleFenceStatuses(): Bundle {
+        if (!refreshConnectionLocked()) return errorBundle("Polaris not connected")
+        val service = geofenceService ?: return errorBundle("Geofence service is null")
+        return try {
+            val vendorStatuses = service.allGeofenceStatus
+            val statuses = Bundle()
+            for (id in liveById.keys) {
+                val status = vendorStatuses?.getInt(id, PolarisContract.STATUS_UNKNOWN)
+                if (status == PolarisContract.STATUS_IN || status == PolarisContract.STATUS_OUT) {
+                    statuses.putInt(id, status)
+                }
+            }
+            Bundle().apply {
+                putBoolean(PolarisProxyContract.RESULT_SUCCESS, true)
+                putBundle(PolarisProxyContract.RESULT_FENCE_STATUSES, statuses)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to read Polaris fence status", e)
+            errorBundle("Could not read geofence status")
         }
     }
 

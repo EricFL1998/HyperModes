@@ -30,8 +30,8 @@
 
 推送 `os4-*` 标签后，Build OS4 release APKs 工作流会构建和测试 APK，并上传构建产物。发布用于升级的 APK 时请使用与已安装版本兼容的签名。CI 生成的调试 APK 使用临时调试签名。
 
-发布 OS4 版本时，GitHub Release 应保持 `latest=false`，使用 `/releases/latest` 的旧版更新器可继续使用 OS3 渠道。OS4 更新器从发布列表中筛选 `os4-` 版本。
+发布 OS4 版本时，把 GitHub Release 的 `make_latest` 设为 `false`，保留发布前 `/releases/latest` 的指向。旧版更新器仍读取该端点，OS4 更新器从发布列表中筛选 `os4-` 版本。
 
     gh release create "$os4_tag" "$signed_apk" --latest=false
 
-发布后核对 APK 资产，并确认 GitHub 的最新发布仍指向 OS3 渠道。
+发布后核对 APK 资产，并确认 `/releases/latest` 的指向与发布前一致。

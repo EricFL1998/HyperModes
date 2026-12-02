@@ -3,6 +3,8 @@ package com.xiaomi.gnss.polaris.sdk;
 import android.content.ComponentName;
 import android.content.Context;
 import android.location.Location;
+import android.os.Bundle;
+import android.os.RemoteException;
 import com.xiaomi.gnss.polaris.geofence.IMiGeoManagerService;
 import com.xiaomi.gnss.polaris.geofence.MiGeofence;
 import com.xiaomi.gnss.polaris.sdk.exception.PolarisException;
@@ -95,6 +97,16 @@ class PolarisGeofenceServiceImpl implements PolarisGeofenceService {
         } catch (Exception e10) {
             e10.printStackTrace();
             throw new PolarisException("Exception -->" + e10.getMessage());
+        }
+    }
+
+    @Override
+    public Bundle getAllGeofenceStatus() throws PolarisException {
+        checkConnect();
+        try {
+            return miGeoManagerService.getAllGeofenceStatus(callPackageName);
+        } catch (RemoteException | SecurityException e) {
+            throw new PolarisException("Could not read geofence statuses: " + e.getMessage());
         }
     }
 

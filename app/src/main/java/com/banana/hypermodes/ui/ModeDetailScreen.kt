@@ -12,11 +12,9 @@ import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.bluetooth.BluetoothManager
 import android.app.WallpaperManager
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.widget.Toast
-import com.banana.hypermodes.utils.HyperLog
 import android.graphics.Canvas
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -43,7 +41,6 @@ import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.data.*
 import com.banana.hypermodes.bridge.ModeControlBridge
-import com.banana.hypermodes.data.WallpaperSnapshotBridge
 import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.ui.components.TimePickerDialog
 import com.banana.hypermodes.ui.components.TriggerSelectionDialog
@@ -137,42 +134,6 @@ private fun mergeSnapshotItem(snap: WallpaperItem?, prev: WallpaperItem?): Wallp
         subjectMaskPath = snap.subjectMaskPath ?: prev.subjectMaskPath,
         sysSubjectMaskPath = snap.sysSubjectMaskPath ?: prev.sysSubjectMaskPath
     )
-}
-
-/**
- * 编辑会话结束后把真实系统恢复为编辑前的状态。
- * prepareEdit 是跨进程广播 + ResultReceiver，原本 fire-and-forget 不等待结果，
- * 导致 UI 在 restore 完成前就用编辑后的快照刷新预览，看起来“真实壁纸被改了”。
- * 这里在 lock/desktop 两个子项都完成后回调，再由 UI 同步刷新预览。
- */
-private fun restoreEditSystem(
-    context: Context,
-    pre: WallpaperSet?,
-    onDone: () -> Unit = {}
-) {
-    HyperLog.i("ModeDetailScreen", "restoreEditSystem: pre lock=${pre?.lock?.imagePath} desktop=${pre?.desktop?.imagePath}")
-    if (pre == null) {
-        onDone()
-        return
-    }
-    var remaining = 0
-    var failed = 0
-    val checkDone = { ok: Boolean ->
-        if (!ok) failed++
-        remaining--
-        if (remaining <= 0) {
-            HyperLog.i("ModeDetailScreen", "restoreEditSystem: done failed=$failed")
-            onDone()
-        }
-    }
-    pre.lock?.let { remaining++ }
-    pre.desktop?.let { remaining++ }
-    if (remaining == 0) {
-        onDone()
-        return
-    }
-    pre.lock?.let { WallpaperSnapshotBridge.prepareEdit(context, it) { ok -> checkDone(ok) } }
-    pre.desktop?.let { WallpaperSnapshotBridge.prepareEdit(context, it) { ok -> checkDone(ok) } }
 }
 
 /** 桌面子项是否被用户实际修改（壁纸图变化）。 */
@@ -297,76 +258,103 @@ internal fun ModeDetailScreen(
     val overflowAnchor = rememberGlassPopupAnchor()
     var showReminderDialog by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    // 点击壁纸卡片打开官方 UI 后，等待用户返回时捕获当前壁纸快照并保存
-    var pendingWallpaperCapture by remember(mode.id) { mutableStateOf(false) }
-    // 系统当前壁纸快照（详情页进入时拉取一次，未配置时作为预览底图/锁屏样式）
+    val wallpaperRecovery = remember(context) { WallpaperEditRecovery.get(context) }
     var systemWallpaper by remember(mode.id) { mutableStateOf<WallpaperSet?>(null) }
-    // 打开编辑器前的系统快照基线，用于返回后判断用户是否真的改过
     var beforeWallpaper by remember(mode.id) { mutableStateOf<WallpaperSet?>(null) }
-    // 编辑会话开始前的真实系统壁纸状态，用于会话结束后恢复
-    // （官方编辑器直接写真实系统，模式未激活时编辑完要还原，不改变真实锁屏/桌面）
-    var preEditSystem by remember(mode.id) { mutableStateOf<WallpaperSet?>(null) }
-    // 壁纸内容变化的刷新信号：捕获/恢复后递增，强制预览重新解码
+    var wallpaperEditId by remember(mode.id) { mutableStateOf<String?>(null) }
+    var pendingWallpaperCapture by remember(mode.id) { mutableStateOf(false) }
     var wallpaperRefreshTick by remember(mode.id) { mutableIntStateOf(0) }
-    // 预置已保存壁纸到系统（setStream 重新裁剪）耗时，期间显示加载遮罩并防止重复点击
     var isPreparingWallpaper by remember(mode.id) { mutableStateOf(false) }
     var isPagePresent by remember(mode.id) { mutableStateOf(true) }
 
     fun refreshWallpaperPreview() {
+        if (wallpaperRecovery.hasPending()) return
         WallpaperSnapshotBridge.captureCurrent(context) { snapshot ->
-            if (snapshot != null) {
+            if (isPagePresent && snapshot != null && !wallpaperRecovery.hasPending()) {
                 systemWallpaper = snapshot
                 wallpaperRefreshTick++
             }
         }
     }
 
-    fun restoreWallpaperAfterEdit() {
-        val baseline = preEditSystem
-        preEditSystem = null
-        beforeWallpaper = null
-        restoreEditSystem(context, baseline) {
+    fun showWallpaperRecoveryError() {
+        Toast.makeText(context, R.string.wallpaper_recovery_error, Toast.LENGTH_SHORT).show()
+    }
+
+    fun recoverWallpaper(onRecovered: () -> Unit) {
+        val started = wallpaperRecovery.recover(
+            restore = { id, done -> WallpaperSnapshotBridge.restoreEdit(context, id, done) }
+        ) { restored ->
             isPreparingWallpaper = false
-            if (isPagePresent) refreshWallpaperPreview()
+            if (isPagePresent) {
+                if (restored) onRecovered() else showWallpaperRecoveryError()
+            }
+        }
+        if (!started) isPreparingWallpaper = false
+    }
+
+    fun finishWallpaperEdit(id: String, keepChanges: Boolean) {
+        if (!wallpaperRecovery.owns(id)) return
+        wallpaperEditId = null
+        beforeWallpaper = null
+        if (keepChanges) {
+            val committed = wallpaperRecovery.keepChanges(id)
+            isPreparingWallpaper = false
+            if (committed) refreshWallpaperPreview() else showWallpaperRecoveryError()
+        } else {
+            wallpaperRecovery.release(id)
+            recoverWallpaper(::refreshWallpaperPreview)
         }
     }
 
-    fun startWallpaperEdit(caller: String, which: Int) {
-        if (isPreparingWallpaper || pendingWallpaperCapture) return
+    fun captureAndOpenWallpaperEditor(caller: String, which: Int) {
         isPreparingWallpaper = true
-        WallpaperSnapshotBridge.capture(context, editedMode.id) { baseline ->
-            if (!isPagePresent || baseline?.lock == null || baseline.desktop == null) {
+        WallpaperSnapshotBridge.captureForEdit(context) { capture ->
+            val baseline = capture?.preview
+            if (!isPagePresent || capture == null || baseline?.lock == null ||
+                baseline.desktop == null || !wallpaperRecovery.begin(capture.id)
+            ) {
                 isPreparingWallpaper = false
                 if (isPagePresent) {
-                    Toast.makeText(
-                        context, R.string.wallpaper_edit_error, Toast.LENGTH_SHORT
-                    ).show()
+                    Toast.makeText(context, R.string.wallpaper_edit_error, Toast.LENGTH_SHORT).show()
                 }
-                return@capture
+                return@captureForEdit
             }
 
-            preEditSystem = baseline
+            wallpaperEditId = capture.id
             val configured = editedMode.settings.wallpaper
             val staged = WallpaperSet(
                 lock = configured?.lock?.takeIf {
-                    !it.lockscreenJson.isNullOrEmpty() || !it.imagePath.isNullOrEmpty()
+                    !it.lockscreenJson.isNullOrEmpty() || !it.imagePath.isNullOrEmpty() ||
+                        !it.sysImagePath.isNullOrEmpty()
                 } ?: baseline.lock,
-                desktop = configured?.desktop?.takeIf { !it.imagePath.isNullOrEmpty() } ?: baseline.desktop
+                desktop = configured?.desktop?.takeIf {
+                    !it.imagePath.isNullOrEmpty() || !it.sysImagePath.isNullOrEmpty()
+                } ?: baseline.desktop
             )
             beforeWallpaper = staged
-            WallpaperSnapshotBridge.prepareEditSet(context, staged, which) { prepared ->
+            WallpaperSnapshotBridge.prepareEditSet(context, staged, which, editId = capture.id) { prepared ->
+                if (!wallpaperRecovery.owns(capture.id)) return@prepareEditSet
                 if (prepared && isPagePresent && onOpenWallpaper(editedMode, caller)) {
                     pendingWallpaperCapture = true
                     isPreparingWallpaper = false
                 } else {
                     if (isPagePresent) {
-                        Toast.makeText(
-                            context, R.string.wallpaper_edit_error, Toast.LENGTH_SHORT
-                        ).show()
+                        Toast.makeText(context, R.string.wallpaper_edit_error, Toast.LENGTH_SHORT).show()
                     }
-                    restoreWallpaperAfterEdit()
+                    finishWallpaperEdit(capture.id, keepChanges = false)
                 }
             }
+        }
+    }
+
+    fun startWallpaperEdit(caller: String, which: Int) {
+        if (isPreparingWallpaper || pendingWallpaperCapture) return
+        if (wallpaperRecovery.hasPending()) {
+            isPreparingWallpaper = true
+            recoverWallpaper { captureAndOpenWallpaperEditor(caller, which) }
+        } else {
+            captureAndOpenWallpaperEditor(caller, which)
         }
     }
 
@@ -379,7 +367,8 @@ internal fun ModeDetailScreen(
         isPagePresent = true
         val observer = LifecycleEventObserver { _, event ->
             if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
-            if (!pendingWallpaperCapture) {
+            val editId = wallpaperEditId
+            if (!pendingWallpaperCapture || editId == null || !wallpaperRecovery.owns(editId)) {
                 if (!isPreparingWallpaper) refreshWallpaperPreview()
                 return@LifecycleEventObserver
             }
@@ -387,6 +376,7 @@ internal fun ModeDetailScreen(
             pendingWallpaperCapture = false
             isPreparingWallpaper = true
             WallpaperSnapshotBridge.capture(context, editedMode.id) { snapshot ->
+                if (!wallpaperRecovery.owns(editId)) return@capture
                 val before = beforeWallpaper
                 val lockChanged = snapshot?.lock != null && lockItemChanged(before, snapshot)
                 val desktopChanged = snapshot?.desktop != null && desktopItemChanged(before, snapshot)
@@ -402,23 +392,20 @@ internal fun ModeDetailScreen(
                 } else {
                     false
                 }
-
-                if (saved && editedMode.enabled) {
-                    preEditSystem = null
-                    beforeWallpaper = null
-                    isPreparingWallpaper = false
-                    refreshWallpaperPreview()
-                } else {
-                    // The editor stages wallpaper before launching and can exit without edits.
-                    // Restore the real system from the isolated pre-edit snapshot even on cancel.
-                    restoreWallpaperAfterEdit()
-                }
+                val active = ModeStore.getCurrentActiveModeId(context) == editedMode.id
+                finishWallpaperEdit(editId, keepChanges = saved && active)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             isPagePresent = false
             lifecycleOwner.lifecycle.removeObserver(observer)
+            wallpaperEditId?.takeIf(wallpaperRecovery::owns)?.let { editId ->
+                wallpaperRecovery.release(editId)
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    recoverWallpaper {}
+                }
+            }
         }
     }
 
@@ -826,10 +813,8 @@ internal fun ModeDetailScreen(
                                 settings = editedMode.settings.copy(wallpaper = null)
                             ))
                             // 恢复初始后立即刷新系统当前壁纸，预览切到系统当前状态
-                            WallpaperSnapshotBridge.captureCurrent(context) { snap ->
-                                if (snap != null) systemWallpaper = snap
-                            }
                             wallpaperRefreshTick++
+                            refreshWallpaperPreview()
                         },
                         modifier = Modifier
                     )

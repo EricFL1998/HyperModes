@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import com.banana.hypermodes.data.ModeConfigWriteResult
 import com.banana.hypermodes.systemserver.config.ConfigParser
 import com.banana.hypermodes.systemserver.config.DisplayConfig
 import com.banana.hypermodes.systemserver.config.DndLevel
@@ -536,10 +537,11 @@ class FocusCardTileProviderTest {
 
         override fun read(): String? = json
 
-        override fun write(json: String): Boolean {
-            writes += json
+        override fun compareAndSet(expected: String?, json: String): ModeConfigWriteResult {
+            if (this.json != expected) return ModeConfigWriteResult.CONFLICT
+            if (this.json != json) writes += json
             this.json = json
-            return true
+            return ModeConfigWriteResult.WRITTEN
         }
 
         override fun observe(onChanged: () -> Unit): AutoCloseable {

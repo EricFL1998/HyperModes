@@ -3,9 +3,12 @@ package com.banana.hypermodes.bridge
 import android.content.Context
 import android.provider.Settings
 import com.banana.hypermodes.data.DefaultModes
+import com.banana.hypermodes.data.ModeConfigTestProvider
 import com.banana.hypermodes.data.ModeStore
 import com.banana.hypermodes.systemserver.config.ConfigParser
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,6 +19,10 @@ import org.robolectric.annotation.Config
 @Config(sdk = [37])
 class ModeControlBridgeTest {
     private val context: Context = RuntimeEnvironment.getApplication()
+    private val provider = ModeConfigTestProvider(context)
+
+    @Before
+    fun installProvider() = provider.install()
 
     @Test
     fun `deactivating a different mode preserves the active mode`() {
@@ -58,5 +65,18 @@ class ModeControlBridgeTest {
         val config = ConfigParser.parseConfig(stored)
         assertEquals(null, config.activeModeId)
         assertEquals("bedtime", config.lastModeId)
+    }
+
+    @Test
+    fun `deactivating a stale mode preserves a concurrent activation`() {
+        assertTrue(ModeStore.save(context, DefaultModes.get()))
+        assertTrue(ModeControlBridge.activateMode(context, "bedtime"))
+        provider.beforeNextCommit = {
+            assertTrue(ModeControlBridge.activateMode(context, "dnd"))
+        }
+
+        assertTrue(ModeControlBridge.deactivateMode(context, "bedtime"))
+
+        assertEquals("dnd", ModeStore.getCurrentActiveModeId(context))
     }
 }

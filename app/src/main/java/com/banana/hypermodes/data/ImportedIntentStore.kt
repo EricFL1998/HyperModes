@@ -16,8 +16,6 @@ object ImportedIntentStore {
     /** 进程内缓存：避免每次读取都解析 SharedPreferences JSON。 */
     private var cache: List<IntentConfig>? = null
 
-    private val packageNamePattern = Regex("[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)*")
-
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -46,7 +44,7 @@ object ImportedIntentStore {
     }
 
     fun save(context: Context, config: IntentConfig): Boolean {
-        if (config.appName.isBlank() || !packageNamePattern.matches(config.packageName)) return false
+        if (config.appName.isBlank() || !isValidIntentPackageName(config.packageName)) return false
         val actions = config.intents.filter { it.name.isNotBlank() && it.intents.any(String::isNotBlank) }
         if (actions.isEmpty()) return false
         return edit(context) { existing ->

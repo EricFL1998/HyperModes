@@ -1,9 +1,9 @@
-﻿package com.banana.hypermodes.systemserver.geofence
+package com.banana.hypermodes.systemserver.geofence
 
 import android.content.Context
-import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import androidx.core.net.toUri
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.proxy.PolarisProxyContract
 import com.banana.hypermodes.systemserver.config.ComplexTrigger
@@ -15,20 +15,17 @@ import com.banana.hypermodes.systemserver.config.ComplexTrigger
  * Thread-safe implementation with proper connection state caching.
  */
 class PolarisProxyClient(private val context: Context) {
-    private val contentUri = Uri.parse("content://${PolarisProxyContract.AUTHORITY}")
+    private val contentUri = "content://${PolarisProxyContract.AUTHORITY}".toUri()
     private var desiredById: Map<String, PolarisFenceSpec> = emptyMap()
     private var liveById: Map<String, PolarisFenceSpec> = emptyMap()
     
-    // Connection state cache
-    private var cachedConnectionState = false
-    private var lastConnectionCheck = 0L
-    private var connectionCheckCount = 0
-    
+    private var connectionSession: String? = null
+    private var needsReenrollment = false
+
     private val lock = Any()
 
     companion object {
         private const val TAG = "PolarisProxyClient"
-        private const val CONNECTION_CHECK_CACHE_MS = 1000L
         
         /**
          * Parse fence ID back to modeId and triggerId.
@@ -52,9 +49,6 @@ class PolarisProxyClient(private val context: Context) {
     fun init() {
         HyperLog.i(TAG, "Initializing Polaris via ContentProvider (system_server -> app process)")
         
-        synchronized(lock) {
-            connectionCheckCount++
-        }
 
         val result = try {
             context.contentResolver.call(
@@ -80,20 +74,12 @@ class PolarisProxyClient(private val context: Context) {
             if (errorMsg != null) {
                 HyperLog.i(TAG, "  Details: $errorMsg")
             }
-            synchronized(lock) {
-                cachedConnectionState = true
-                lastConnectionCheck = System.currentTimeMillis()
-            }
         } else {
             Log.e(TAG, "✗ Failed to initialize Polaris")
             if (errorMsg != null) {
                 Log.e(TAG, "  Error: $errorMsg")
             } else {
                 Log.e(TAG, "  Error: Unknown (no error message in result)")
-            }
-            synchronized(lock) {
-                cachedConnectionState = false
-                lastConnectionCheck = System.currentTimeMillis()
             }
         }
     }
@@ -129,6 +115,11 @@ class PolarisProxyClient(private val context: Context) {
 
     private fun reconcile() {
         val (desired, live) = synchronized(lock) {
+            if (needsReenrollment) {
+                // Keep obsolete IDs for deletion and reassert every desired fence.
+                liveById = liveById - desiredById.keys
+                needsReenrollment = false
+            }
             desiredById to liveById
         }
         
@@ -257,47 +248,40 @@ class PolarisProxyClient(private val context: Context) {
     }
 
     fun isConnected(): Boolean {
-        val now = System.currentTimeMillis()
-        
-        // Check cache first
-        synchronized(lock) {
-            if (now - lastConnectionCheck < CONNECTION_CHECK_CACHE_MS) {
-                return cachedConnectionState
-            }
-        }
-
-        // Cache expired, query actual state
         val result = try {
-            context.contentResolver.call(
-                contentUri,
-                PolarisProxyContract.METHOD_IS_CONNECTED,
-                null,
-                null
-            )
+            context.contentResolver.call(contentUri, PolarisProxyContract.METHOD_IS_CONNECTED, null, null)
         } catch (e: Exception) {
-            Log.e(TAG, "ContentProvider call 'is_connected' failed: ${e.message}")
-            synchronized(lock) {
-                cachedConnectionState = false
-                lastConnectionCheck = now
-            }
+            Log.w(TAG, "Could not reach the Polaris proxy", e)
             return false
         }
+        if (result?.getBoolean(PolarisProxyContract.RESULT_IS_CONNECTED) != true) return false
 
-        val connected = result?.getBoolean(PolarisProxyContract.RESULT_IS_CONNECTED) == true
-        
+        val session = result.getString(PolarisProxyContract.RESULT_CONNECTION_SESSION)
         synchronized(lock) {
-            cachedConnectionState = connected
-            lastConnectionCheck = now
-            
-            if (!connected && connectionCheckCount <= 5) {
-                val error = result?.getString(PolarisProxyContract.RESULT_ERROR_MSG)
-                if (error != null) {
-                    HyperLog.d(TAG, "Polaris not connected: $error")
-                }
+            if (connectionSession != session) {
+                connectionSession = session
+                needsReenrollment = true
             }
         }
-        
-        return connected
+        return true
+    }
+
+    internal fun readFenceStatuses(): List<PolarisCallback> {
+        val result = try {
+            context.contentResolver.call(contentUri, PolarisProxyContract.METHOD_FENCE_STATUSES, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not read Polaris fence status", e)
+            return emptyList()
+        }
+        val statuses = result?.getBundle(PolarisProxyContract.RESULT_FENCE_STATUSES) ?: return emptyList()
+        return statuses.keySet().mapNotNull { id ->
+            val event = when (statuses.getInt(id, PolarisContract.STATUS_UNKNOWN)) {
+                PolarisContract.STATUS_IN -> PolarisContract.EVENT_ENTER
+                PolarisContract.STATUS_OUT -> PolarisContract.EVENT_EXIT
+                else -> return@mapNotNull null
+            }
+            PolarisContract.parseCallback(id, event)
+        }
     }
 
     /** The group key can contain underscores; the location ID is a UUID. */

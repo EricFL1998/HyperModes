@@ -34,6 +34,7 @@ class LocationTriggerManager(
     private val insideByTrigger = mutableMapOf<Pair<String, String>, Boolean>()
     private var retryCount = 0
     private var isReleased = false
+    private var broadcastRevision = 0L
 
     private val updatePolaris = Runnable {
         try {
@@ -57,6 +58,7 @@ class LocationTriggerManager(
     private val geofenceEvents = PolarisSystemEventHandler { fenceId, event ->
         val (triggerKey, triggerId) = PolarisProxyClient.parseFenceId(fenceId)
             ?: return@PolarisSystemEventHandler
+        synchronized(lock) { broadcastRevision++ }
         onGeofenceEvent(triggerKey, triggerId, event)
     }
 
@@ -158,6 +160,22 @@ class LocationTriggerManager(
             }
             polarisClient.updateTriggers(triggers)
             HyperLog.d(TAG, "Reconciled ${triggers.size} location triggers")
+            val revision = synchronized(lock) { broadcastRevision }
+            val observations = polarisClient.readFenceStatuses()
+            mainHandler.post {
+                synchronized(lock) {
+                    if (isReleased || configs !== snapshot || broadcastRevision != revision) return@post
+                }
+                observations.forEach { observation ->
+                    val (triggerKey, triggerId) = PolarisProxyClient.parseFenceId(observation.fenceId)
+                        ?: return@forEach
+                    val event = if (observation.event == PolarisContract.EVENT_ENTER) GeofenceEvent.ENTER else GeofenceEvent.EXIT
+                    onGeofenceEvent(triggerKey, triggerId, event)
+                }
+            }
+            synchronized(lock) {
+                if (!isReleased && configs === snapshot) queueSyncLocked(STATUS_REFRESH_INTERVAL_MS)
+            }
         } else {
             synchronized(lock) {
                 if (isReleased || configs !== snapshot) return
@@ -211,6 +229,7 @@ class LocationTriggerManager(
     private companion object {
         const val TAG = "LocationTriggerManager"
         const val MAX_RETRIES = 20
+        const val STATUS_REFRESH_INTERVAL_MS = 60_000L
         val RETRY_DELAYS_MS = longArrayOf(2_000, 5_000, 10_000, 20_000, 30_000, 60_000)
     }
 }

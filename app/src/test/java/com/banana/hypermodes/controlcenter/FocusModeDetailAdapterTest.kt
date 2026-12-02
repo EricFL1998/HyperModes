@@ -1,5 +1,6 @@
 package com.banana.hypermodes.controlcenter
 
+import com.banana.hypermodes.data.ModeConfigWriteResult
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
@@ -384,10 +385,12 @@ class FocusModeDetailAdapterTest {
             return json
         }
 
-        override fun write(json: String): Boolean {
-            writes += json
+        override fun compareAndSet(expected: String?, json: String): ModeConfigWriteResult {
+            if (this.json != expected) return ModeConfigWriteResult.CONFLICT
+            if (this.json != json) writes += json
             if (writeResult) this.json = json
-            return writeResult
+            return if (writeResult) ModeConfigWriteResult.WRITTEN
+            else ModeConfigWriteResult.FAILED
         }
     }
 

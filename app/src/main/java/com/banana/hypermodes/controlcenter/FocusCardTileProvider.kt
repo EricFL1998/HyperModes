@@ -347,7 +347,7 @@ private class TileInvocationHandler(
         val snapshot = repository.loadOrInitialize()
         when {
             snapshot.displayedMode == null -> Unit
-            snapshot.isActive -> repository.deactivate()
+            snapshot.isActive -> repository.deactivate(snapshot.activeModeId)
             else -> repository.activate(snapshot.displayedMode.id)
         }
         refreshState()

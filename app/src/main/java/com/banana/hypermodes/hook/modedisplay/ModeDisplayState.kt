@@ -1,8 +1,8 @@
 package com.banana.hypermodes.hook.modedisplay
 
 import android.content.Context
-import android.provider.Settings
 import com.banana.hypermodes.controlcenter.FocusModeDisplayNameResolver
+import com.banana.hypermodes.data.ModeConfigSettings
 import com.banana.hypermodes.data.ModeIconMapper
 import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.systemserver.config.ConfigParser
@@ -14,10 +14,10 @@ data class ModeDisplayState(
 )
 
 object ModeDisplayStateReader {
-    const val CONFIG_KEY = "pixel_routines_full_config"
+    const val CONFIG_KEY = ModeConfigSettings.KEY
 
     fun read(context: Context): ModeDisplayState? {
-        val json = Settings.Global.getString(context.contentResolver, CONFIG_KEY)
+        val json = ModeConfigSettings.read(context)
         return fromJson(json) { mode -> resolveDisplayName(context, mode) }
     }
 

@@ -125,6 +125,13 @@
             android:directBootAware="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS" />
 
+        <!-- Delivers custom automation broadcasts under the app UID. -->
+        <provider
+            android:name=".automation.AutomationIntentProvider"
+            android:authorities="com.banana.hypermodes.provider.automation-intent"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS" />
+
     </application>
 
 </manifest>

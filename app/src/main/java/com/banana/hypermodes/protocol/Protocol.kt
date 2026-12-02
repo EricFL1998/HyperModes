@@ -81,6 +81,8 @@ object Protocol {
      *  让官方编辑器从保存的样式开始编辑（而不是每次从当前系统样式开始）。 */
     const val ACTION_PREPARE_WALLPAPER_EDIT =
         "com.banana.hypermodes.PREPARE_WALLPAPER_EDIT"
+    const val ACTION_RESTORE_WALLPAPER_EDIT = "com.banana.hypermodes.RESTORE_WALLPAPER_EDIT"
+    const val ACTION_PRUNE_WALLPAPER_SNAPSHOTS = "com.banana.hypermodes.PRUNE_WALLPAPER_SNAPSHOTS"
 
     // System_server -> Engine: Polaris geofence event (internal authenticated broadcast)
     const val ACTION_POLARIS_GEOFENCE_EVENT =
@@ -125,6 +127,8 @@ object Protocol {
      *  a mode-specific one, so entering the detail page never overwrites a saved
      *  mode's wallpaper files. */
     const val EXTRA_PREVIEW_ONLY = "previewOnly"
+    const val EXTRA_EDIT_BASELINE = "editBaseline"
+    const val EXTRA_WALLPAPER_KEEP_PATHS = "wallpaperKeepPaths"
     /** 预置编辑时指定子项：1 桌面 / 2 锁屏（对应 WallpaperItem.which）。 */
     const val EXTRA_WHICH = "which"
     const val ACTION_RESULT = "com.banana.hypermodes.RESULT"

@@ -5,20 +5,20 @@ import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-
-private const val CONFIG_KEY = "pixel_routines_full_config"
+import com.banana.hypermodes.data.ModeConfigSettings
+import com.banana.hypermodes.data.ModeConfigWriteResult
 
 class GlobalFocusCardConfigStore(
     context: Context,
     private val handler: Handler = Handler(Looper.getMainLooper())
 ) : ObservableFocusCardConfigStore {
-    private val context: Context = context.applicationContext ?: context
+    private val context: Context = context
 
     override fun read(): String? =
-        Settings.Global.getString(context.contentResolver, CONFIG_KEY)
+        ModeConfigSettings.read(context)
 
-    override fun write(json: String): Boolean =
-        Settings.Global.putString(context.contentResolver, CONFIG_KEY, json)
+    override fun compareAndSet(expected: String?, json: String): ModeConfigWriteResult =
+        ModeConfigSettings.compareAndSet(context, expected, json)
 
     override fun observe(onChanged: () -> Unit): AutoCloseable {
         val observer = object : ContentObserver(handler) {
@@ -27,7 +27,7 @@ class GlobalFocusCardConfigStore(
             }
         }
         context.contentResolver.registerContentObserver(
-            Settings.Global.getUriFor(CONFIG_KEY),
+            Settings.Global.getUriFor(ModeConfigSettings.KEY),
             false,
             observer
         )

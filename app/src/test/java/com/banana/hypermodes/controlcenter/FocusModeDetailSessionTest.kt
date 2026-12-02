@@ -1,5 +1,6 @@
 package com.banana.hypermodes.controlcenter
 
+import com.banana.hypermodes.data.ModeConfigWriteResult
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -436,7 +437,7 @@ class FocusModeDetailSessionTest {
         return FocusCardStateRepository(
             store = object : FocusCardConfigStore {
                 override fun read() = null
-                override fun write(json: String) = true
+                override fun compareAndSet(expected: String?, json: String) = ModeConfigWriteResult.WRITTEN
             },
             selector = ModeIndexSelector { 0 }
         )
