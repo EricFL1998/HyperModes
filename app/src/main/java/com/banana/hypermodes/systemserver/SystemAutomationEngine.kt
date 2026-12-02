@@ -25,7 +25,6 @@ import com.banana.hypermodes.automation.AutomationTriggerState
 import com.banana.hypermodes.automation.BlockParameter
 import com.banana.hypermodes.automation.BlockType
 import com.banana.hypermodes.automation.isTriggerBlock
-import com.banana.hypermodes.systemserver.executor.AppSuspendController
 import com.banana.hypermodes.systemserver.executor.HotspotController
 import com.banana.hypermodes.systemserver.executor.SystemOpsExecutor
 import kotlinx.coroutines.CancellationException
@@ -46,34 +45,18 @@ import kotlinx.coroutines.launch
  *
  * 应用被杀后触发依然生效，符合项目零进程架构。
  */
-class SystemAutomationEngine(
-    private val context: Context,
-    classLoader: ClassLoader
-) {
+class SystemAutomationEngine(private val context: Context) {
 
-    private val appSuspendController = AppSuspendController(context, classLoader)
     private val hotspotController = HotspotController(context)
     private val systemOpsExecutor = SystemOpsExecutor(context)
 
     /** system_server 内的特权操作：全部直接调控制器，无 root 兜底。 */
     private val systemOps = object : AutomationSystemOps {
-        override fun setAppsSuspended(packages: List<String>, suspend: Boolean): Boolean {
-            return try {
-                if (suspend) {
-                    appSuspendController.suspendApps(packages)
-                } else {
-                    // AppSuspendController 恢复所有当前暂停应用；自动化语义为恢复指定应用，
-                    // 两者在"恢复"场景效果一致（控制器只跟踪本自动化暂停的包）。
-                    appSuspendController.unsuspendApps()
-                }
-                true
-            } catch (t: Throwable) {
-                Log.w(TAG, "setAppsSuspended failed: ${t.message}")
-                false
-            }
+        override suspend fun setAppsSuspended(packages: List<String>, suspend: Boolean): Boolean {
+            return systemOpsExecutor.setAppsSuspended(packages, suspend)
         }
 
-        override fun setHotspotEnabled(enabled: Boolean): Boolean {
+        override suspend fun setHotspotEnabled(enabled: Boolean): Boolean {
             return try {
                 hotspotController.setHotspotEnabled(enabled)
             } catch (t: Throwable) {
@@ -82,35 +65,35 @@ class SystemAutomationEngine(
             }
         }
 
-        override fun writeSetting(namespace: String, key: String, value: String): Boolean {
+        override suspend fun writeSetting(namespace: String, key: String, value: String): Boolean {
             return systemOpsExecutor.writeSetting(namespace, key, value)
         }
 
-        override fun setAirplaneEnabled(enabled: Boolean): Boolean {
+        override suspend fun setAirplaneEnabled(enabled: Boolean): Boolean {
             return systemOpsExecutor.setAirplaneEnabled(enabled)
         }
 
-        override fun setMobileDataEnabled(enabled: Boolean): Boolean {
+        override suspend fun setMobileDataEnabled(enabled: Boolean): Boolean {
             return systemOpsExecutor.setMobileDataEnabled(enabled)
         }
 
-        override fun setFlashlightEnabled(enabled: Boolean): Boolean {
+        override suspend fun setFlashlightEnabled(enabled: Boolean): Boolean {
             return systemOpsExecutor.setFlashlightEnabled(enabled)
         }
 
-        override fun setPreferredSimSlot(slot: Int): Boolean {
+        override suspend fun setPreferredSimSlot(slot: Int): Boolean {
             return systemOpsExecutor.setPreferredSimSlot(slot)
         }
 
-        override fun setMotionSicknessReliefEnabled(enabled: Boolean): Boolean {
+        override suspend fun setMotionSicknessReliefEnabled(enabled: Boolean): Boolean {
             return systemOpsExecutor.setMotionSicknessReliefEnabled(enabled)
         }
 
-        override fun setWifiEnabled(enabled: Boolean): Boolean {
+        override suspend fun setWifiEnabled(enabled: Boolean): Boolean {
             return systemOpsExecutor.setWifiEnabled(enabled)
         }
 
-        override fun setBluetoothEnabled(enabled: Boolean): Boolean {
+        override suspend fun setBluetoothEnabled(enabled: Boolean): Boolean {
             return systemOpsExecutor.setBluetoothEnabled(enabled)
         }
     }
@@ -124,7 +107,8 @@ class SystemAutomationEngine(
 
     private var observerRegistered = false
     private var intentReceiver: BroadcastReceiver? = null
-    private var intentActions: Set<String> = emptySet()
+    private var dynamicIntentActions: Set<String> = emptySet()
+    private var systemIntentActions: Set<String> = emptySet()
 
     private val configObserver = object : ContentObserver(mainHandler) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -137,17 +121,20 @@ class SystemAutomationEngine(
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
-            when (intent.action) {
+            val action = intent.action ?: return
+            when (action) {
                 Intent.ACTION_SCREEN_ON -> handleScreenEvent("亮屏")
                 // 灭屏即锁定（Android 默认灭屏即上锁），锁定触发复用灭屏事件
                 Intent.ACTION_SCREEN_OFF -> handleScreenEvent("灭屏")
                 Intent.ACTION_USER_PRESENT -> handleScreenEvent("解锁")
                 Protocol.ACTION_ALARM_RINGING -> {
                     if (isFromDeskClock(c, getSentFromPackage(), getSentFromUid())) handleAlarmEvent()
+                    return
                 }
                 Intent.ACTION_TIME_TICK,
                 Intent.ACTION_TIME_CHANGED,
                 Intent.ACTION_TIMEZONE_CHANGED,
+                Intent.ACTION_BATTERY_CHANGED,
                 Intent.ACTION_POWER_CONNECTED,
                 Intent.ACTION_POWER_DISCONNECTED,
                 WifiManager.WIFI_STATE_CHANGED_ACTION,
@@ -155,9 +142,12 @@ class SystemAutomationEngine(
                 BluetoothDevice.ACTION_ACL_CONNECTED,
                 BluetoothDevice.ACTION_ACL_DISCONNECTED,
                 ConnectivityManager.CONNECTIVITY_ACTION -> {
-                    HyperLog.i(TAG, "事件 ${intent.action}，重新评估触发条件")
+                    HyperLog.i(TAG, "事件 $action，重新评估触发条件")
                     evaluateAll()
                 }
+            }
+            if (!isInitialStickyBroadcast && action in systemIntentActions) {
+                handleIntentTrigger(action)
             }
         }
     }
@@ -174,6 +164,7 @@ class SystemAutomationEngine(
         addAction(Intent.ACTION_TIME_TICK)
         addAction(Intent.ACTION_TIME_CHANGED)
         addAction(Intent.ACTION_TIMEZONE_CHANGED)
+        addAction(Intent.ACTION_BATTERY_CHANGED)
         addAction(Intent.ACTION_POWER_CONNECTED)
         addAction(Intent.ACTION_POWER_DISCONNECTED)
         addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
@@ -238,15 +229,17 @@ class SystemAutomationEngine(
             }
         }
         automations.forEach { walk(it.blocks) }
-        return actions.filterNotTo(mutableSetOf()) {
-            it == Protocol.ACTION_NFC_TAG || systemFilter.hasAction(it)
-        }
+        return actions
     }
 
     /** 配置变化后重新收集意图 action 并更新接收器，保证新增/删除的意图触发立即生效。 */
     private fun refreshIntentActions() {
-        val newActions = collectIntentActions()
-        if (newActions == intentActions) return
+        val (systemActions, dynamicActions) = collectIntentActions()
+            .filterNot { it == Protocol.ACTION_ALARM_RINGING || it == Protocol.ACTION_NFC_TAG }
+            .partition(systemFilter::hasAction)
+        systemIntentActions = systemActions.toSet()
+        val newActions = dynamicActions.toSet()
+        if (newActions == dynamicIntentActions) return
 
         val nextReceiver = if (newActions.isEmpty()) null else object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -266,7 +259,7 @@ class SystemAutomationEngine(
 
         val previousReceiver = intentReceiver
         intentReceiver = nextReceiver
-        intentActions = newActions
+        dynamicIntentActions = newActions
         previousReceiver?.let(::unregisterReceiver)
     }
 

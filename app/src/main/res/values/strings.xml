@@ -441,6 +441,7 @@
     <string name="execute_on_trigger">When triggered</string>
     <string name="execute_actions">Run actions</string>
     <string name="execute_otherwise">Otherwise</string>
+    <string name="automation_if_condition_scope">Condition</string>
     <string name="start">Start</string>
     <string name="repeat_label">Repeat</string>
     <string name="no_modes_create_first">Create a mode in the Modes tab first.</string>

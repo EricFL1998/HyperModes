@@ -111,7 +111,7 @@ object AutomationCatalog {
         // ==================== 逻辑 ====================
         Entry("and_condition", "并且（全部满足）", R.string.automation_action_and_condition, "➕", Color(0xFF007AFF), R.string.automation_action_and_condition_desc, Category.LOGIC),
         Entry("or_condition", "或者（任一满足）", R.string.automation_action_or_condition, "〰️", Color(0xFF007AFF), R.string.automation_action_or_condition_desc, Category.LOGIC),
-        Entry("trigger_intent", "当收到意图时", R.string.automation_action_trigger_intent, "🔔", Color(0xFF5856D6), R.string.automation_action_trigger_intent_desc, Category.LOGIC),
+        Entry("trigger_intent", "当收到意图时", R.string.automation_action_trigger_intent, "🔔", Color(0xFF5856D6), R.string.automation_action_trigger_intent_desc, Category.TRIGGER),
 
         // ==================== 条件判断 ====================
         Entry("check_wifi", "WiFi 状态", R.string.automation_action_check_wifi, "📶", Color(0xFF30B0C7), R.string.automation_action_check_wifi_desc, Category.CONDITION),

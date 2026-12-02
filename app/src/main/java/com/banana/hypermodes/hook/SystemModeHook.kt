@@ -1,5 +1,6 @@
 package com.banana.hypermodes.hook
 
+import android.app.Activity
 import android.app.NotificationChannel
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -108,7 +109,7 @@ class SystemModeHook(private val module: XposedModule) {
 
                         clearStoppedState(context)
                         registerBridge(context)
-                        registerPackageLifecycleReceiver(context, classLoader)
+                        registerPackageLifecycleReceiver(context)
                         initRoutineCoreEngine(context, classLoader)
                     } catch (t: Throwable) {
                         log("bridge registration failed: $t")
@@ -156,10 +157,10 @@ class SystemModeHook(private val module: XposedModule) {
             log("RoutineCoreEngine initialization failed: $t")
         }
 
-        startAutomationEngine(context, classLoader)
+        startAutomationEngine(context)
     }
 
-    private fun startAutomationEngine(context: Context, classLoader: ClassLoader) {
+    private fun startAutomationEngine(context: Context) {
         if (automationEngine != null) return
         var engine: SystemAutomationEngine? = null
         try {
@@ -167,7 +168,7 @@ class SystemModeHook(private val module: XposedModule) {
                 Protocol.MODULE_PACKAGE,
                 PackageManager.ApplicationInfoFlags.of(0)
             )
-            engine = SystemAutomationEngine(context, classLoader)
+            engine = SystemAutomationEngine(context)
             engine.init()
             automationEngine = engine
             log("SystemAutomationEngine initialized")
@@ -189,11 +190,17 @@ class SystemModeHook(private val module: XposedModule) {
                         return
                     }
                     Protocol.ACTION_SET_HOTSPOT_ENABLED -> {
-                        setHotspotEnabled(c, intent)
+                        replySystemOperation(intent, setHotspotEnabled(c, intent))
                         return
                     }
                     Protocol.ACTION_SYSTEM_OP -> {
-                        handleSystemOp(c, intent)
+                        replySystemOperation(intent, handleSystemOp(c, intent))
+                        return
+                    }
+                    Protocol.ACTION_SET_PACKAGES_SUSPENDED -> {
+                        val packages = intent.getStringArrayExtra(Protocol.EXTRA_PACKAGES)?.toList().orEmpty()
+                        val suspended = intent.getBooleanExtra(Protocol.EXTRA_SUSPENDED, false)
+                        replySystemOperation(intent, SystemOpsExecutor(c).setAppsSuspended(packages, suspended))
                         return
                     }
                     Protocol.ACTION_PROBE_POLARIS -> {
@@ -221,11 +228,6 @@ class SystemModeHook(private val module: XposedModule) {
                 val packages = intent.getStringArrayExtra(Protocol.EXTRA_PACKAGES)
                     ?.toList() ?: return
                 when (intent.action) {
-                    Protocol.ACTION_SET_PACKAGES_SUSPENDED ->
-                        setPackagesSuspended(
-                            packages,
-                            intent.getBooleanExtra(Protocol.EXTRA_SUSPENDED, false)
-                        )
                     Protocol.ACTION_SET_CHANNELS_BYPASS_DND ->
                         setChannelsBypassDnd(
                             c, packages,
@@ -401,7 +403,7 @@ class SystemModeHook(private val module: XposedModule) {
      * （startTetheredHotspot / stopSoftAp），等价于系统设置里 flip switch。
      * 热点开启/关闭是异步的，这里拿到调用成功即返回。
      */
-    private fun setHotspotEnabled(context: Context, intent: Intent) {
+    private fun setHotspotEnabled(context: Context, intent: Intent): Boolean {
         val enabled = intent.getBooleanExtra(Protocol.EXTRA_ENABLED, false)
         val ok = try {
             HotspotController(context).setHotspotEnabled(enabled)
@@ -410,13 +412,14 @@ class SystemModeHook(private val module: XposedModule) {
             false
         }
         log("SET_HOTSPOT_ENABLED($enabled) -> $ok")
+        return ok
     }
 
     /**
      * 通用特权操作分发：把 ACTION_SYSTEM_OP 广播转给 SystemOpsExecutor，
      * 由 system_server 用系统 API 执行（写 Settings / 飞行模式 / 手电筒等）。
      */
-    private fun handleSystemOp(context: Context, intent: Intent) {
+    private fun handleSystemOp(context: Context, intent: Intent): Boolean {
         val executor = SystemOpsExecutor(context)
         val ok = try {
             when (intent.getStringExtra(Protocol.EXTRA_OP)) {
@@ -449,6 +452,13 @@ class SystemModeHook(private val module: XposedModule) {
             false
         }
         log("SYSTEM_OP(${intent.getStringExtra(Protocol.EXTRA_OP)}) -> $ok")
+        return ok
+    }
+
+    private fun replySystemOperation(intent: Intent, ok: Boolean) {
+        val receiver = intent.getParcelableExtra(Protocol.EXTRA_RESULT_RECEIVER, ResultReceiver::class.java)
+        runCatching { receiver?.send(if (ok) Activity.RESULT_OK else Activity.RESULT_CANCELED, null) }
+            .onFailure { log("System operation result delivery failed: ${it.message}") }
     }
 
     /**
@@ -777,50 +787,6 @@ class SystemModeHook(private val module: XposedModule) {
      *  override so clearing restores rather than blindly writing false. */
     private val originalBypass = mutableMapOf<String, Boolean>()
 
-    private fun setPackagesSuspended(packages: List<String>, suspended: Boolean) {
-        try {
-            val ipm = binder("package", "android.content.pm.IPackageManager\$Stub")
-            if (ipm == null) {
-                log("setPackagesSuspended: package binder not available")
-                return
-            }
-
-            val method = ipm.javaClass.getMethod(
-                "setPackagesSuspendedAsUser",
-                arrayOf<String>().javaClass,
-                Boolean::class.javaPrimitiveType!!,
-                android.os.PersistableBundle::class.java,
-                android.os.PersistableBundle::class.java,
-                Class.forName(SUSPEND_DIALOG_INFO, false, ipm.javaClass.classLoader),
-                Int::class.javaPrimitiveType!!,
-                String::class.java,
-                Int::class.javaPrimitiveType!!,
-                Int::class.javaPrimitiveType!!
-            )
-
-            // Android 17 signature (verified from the OS4 framework):
-            // setPackagesSuspendedAsUser(String[] packageNames, boolean suspended,
-            //     PersistableBundle appExtras, PersistableBundle launcherExtras,
-            //     SuspendDialogInfo dialogInfo, int flags, String suspendingPackage,
-            //     int suspendingUserId, int targetUserId)
-            val args = arrayOfNulls<Any>(9)
-            args[0] = packages.toTypedArray()  // String[] packageNames
-            args[1] = suspended                 // boolean suspended
-            args[2] = null                      // PersistableBundle appExtras
-            args[3] = null                      // PersistableBundle launcherExtras
-            args[4] = null                      // SuspendDialogInfo dialogInfo
-            args[5] = 0                         // int flags
-            args[6] = Protocol.MODULE_PACKAGE   // String suspendingPackage
-            args[7] = 0                         // int suspendingUserId
-            args[8] = 0                         // int targetUserId
-
-            method.invoke(ipm, *args)
-            log("setPackagesSuspended($suspended): ${packages.joinToString()}")
-        } catch (t: Throwable) {
-            log("setPackagesSuspended failed: $t")
-        }
-    }
-
     private fun setChannelsBypassDnd(context: Context, packages: List<String>, bypass: Boolean) {
         val inm = try {
             binder("notification", "android.app.INotificationManager\$Stub")
@@ -906,7 +872,7 @@ class SystemModeHook(private val module: XposedModule) {
         }
     }
 
-    private fun registerPackageLifecycleReceiver(context: Context, classLoader: ClassLoader) {
+    private fun registerPackageLifecycleReceiver(context: Context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val action = PackageLifecyclePolicy.classify(
@@ -932,7 +898,7 @@ class SystemModeHook(private val module: XposedModule) {
                         engine.setLifecycleState(RoutineCoreEngine.LifecycleState.RUNNING)
                         // An update may declare new runtime permissions — re-grant.
                         permissionHook?.grantRuntimePermissions()
-                        startAutomationEngine(context, classLoader)
+                        startAutomationEngine(context)
                     }
                     PackageLifecyclePolicy.Action.INSTALL -> {
                         log("Fresh installation detected, resetting engine to RUNNING")
@@ -941,7 +907,7 @@ class SystemModeHook(private val module: XposedModule) {
                         // A fresh install starts with every runtime permission
                         // denied — grant them without waiting for a reboot.
                         permissionHook?.grantRuntimePermissions()
-                        startAutomationEngine(context, classLoader)
+                        startAutomationEngine(context)
                     }
                     else -> {}
                 }
@@ -966,7 +932,5 @@ class SystemModeHook(private val module: XposedModule) {
         private const val AMS = "com.android.server.am.ActivityManagerService"
         private const val TIMINGS_TRACE_AND_SLOG =
             "com.android.server.utils.TimingsTraceAndSlog"
-        private const val SUSPEND_DIALOG_INFO =
-            "android.content.pm.SuspendDialogInfo"
     }
 }

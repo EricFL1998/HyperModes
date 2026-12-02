@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
 import com.banana.hypermodes.ui.components.GlassOverflowButton
 import com.banana.hypermodes.ui.components.GlassOverflowMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
@@ -58,7 +59,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.squircle.squircleBackground
-import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -529,49 +529,33 @@ internal fun ModeDetailScreen(
                         }
                     )
                     Spacer(modifier = Modifier.height(24.dp))
-                    // Primary action button: MIUI Clock "Finish" style (Blue pill)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 28.dp)
-                            .squircleSurface(
-                                color = MiuixTheme.colorScheme.primary,
-                                cornerRadius = 28.dp
-                            )
-                            .clickable {
-                                val enabled = !editedMode.enabled
-                                val accepted = if (enabled) {
-                                    ModeControlBridge.activateMode(context, editedMode.id)
-                                } else {
-                                    ModeControlBridge.deactivateMode(context, editedMode.id)
-                                }
-                                if (!accepted) {
-                                    Toast.makeText(
-                                        context, R.string.mode_change_error, Toast.LENGTH_SHORT
-                                    ).show()
-                                    return@clickable
-                                }
-                                editedMode = editedMode.copy(enabled = enabled)
-                                // Bedtime's card mirrors the official DeskClock state,
-                                // which only settles after an async round trip through
-                                // system_server -> DeskClock -> back (seconds if the
-                                // DeskClock process has to cold-start). Update the mirror
-                                // optimistically; the query reply still reconciles truth.
-                                if (editedMode.id == "bedtime") {
-                                    DeskClockState.updateBedtimeActive(context, enabled)
-                                }
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (editedMode.enabled) stringResource(R.string.turn_off)
-                            else stringResource(R.string.turn_on_now),
-                            style = MiuixTheme.textStyles.body1,
-                            color = MiuixTheme.colorScheme.onPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
+                    GlassActionButton(
+                        text = stringResource(if (editedMode.enabled) R.string.turn_off else R.string.turn_on_now),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp).heightIn(min = 56.dp),
+                        onClick = toggle@{
+                            val enabled = !editedMode.enabled
+                            val accepted = if (enabled) {
+                                ModeControlBridge.activateMode(context, editedMode.id)
+                            } else {
+                                ModeControlBridge.deactivateMode(context, editedMode.id)
+                            }
+                            if (!accepted) {
+                                Toast.makeText(
+                                    context, R.string.mode_change_error, Toast.LENGTH_SHORT
+                                ).show()
+                                return@toggle
+                            }
+                            editedMode = editedMode.copy(enabled = enabled)
+                            // Bedtime's card mirrors the official DeskClock state,
+                            // which only settles after an async round trip through
+                            // system_server -> DeskClock -> back (seconds if the
+                            // DeskClock process has to cold-start). Update the mirror
+                            // optimistically; the query reply still reconciles truth.
+                            if (editedMode.id == "bedtime") {
+                                DeskClockState.updateBedtimeActive(context, enabled)
+                            }
+                        }
+                    )
                 }
             }
 
@@ -1195,14 +1179,13 @@ internal fun ModeDetailScreen(
                         onClick = { showDeleteConfirm = false },
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(
+                    GlassActionButton(
                         text = stringResource(R.string.delete),
                         onClick = {
                             showDeleteConfirm = false
                             onDelete(editedMode)
                         },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary()
                     )
                 }
             }

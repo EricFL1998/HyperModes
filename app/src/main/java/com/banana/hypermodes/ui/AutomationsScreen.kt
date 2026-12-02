@@ -1,8 +1,13 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
+import com.banana.hypermodes.ui.components.glassInlineControl
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import com.banana.hypermodes.ui.components.AutomationIcon
 import com.banana.hypermodes.ui.components.automationSymbolChoice
 import com.banana.hypermodes.ui.components.automationSymbolChoices
@@ -13,6 +18,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
@@ -51,7 +57,6 @@ import com.banana.hypermodes.automation.AutomationExecutor
 import com.banana.hypermodes.data.ImportedIntentStore
 import com.banana.hypermodes.data.IntentAction
 import com.banana.hypermodes.data.IntentConfig
-import androidx.compose.ui.graphics.Color
 import java.util.UUID
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.*
@@ -63,7 +68,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.text.KeyboardOptions
@@ -85,6 +92,7 @@ fun AutomationsScreen(
     val scrollBehavior = MiuixScrollBehavior()
     val executor = remember { AutomationExecutor(context) }
     val coroutineScope = rememberCoroutineScope()
+    var runningAutomationIds by remember { mutableStateOf(emptySet<String>()) }
     
     // Long press delete state
     var menuAutomation by remember { mutableStateOf<SavedAutomation?>(null) }
@@ -93,7 +101,7 @@ fun AutomationsScreen(
     // Overflow menu (⋮): import intent configs / view imported intents / import automation
     var showOverflowMenu by remember { mutableStateOf(false) }
     val overflowAnchor = rememberGlassPopupAnchor()
-    var importedConfigs by remember { mutableStateOf(ImportedIntentStore.loadAll(context)) }
+    var importedConfigs by remember { mutableStateOf(emptyList<IntentConfig>()) }
     var showImportedIntentsDialog by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<IntentConfig?>(null) }
     var showImportConfirm by remember { mutableStateOf(false) }
@@ -150,14 +158,10 @@ fun AutomationsScreen(
         }
     }
     
-    // 从存储加载自动化列表
-    var automations by remember {
-        mutableStateOf(AutomationStore.load(context))
-    }
-    
-    // 监听 refreshTrigger 变化并重新加载
-    LaunchedEffect(refreshTrigger) {
-        automations = AutomationStore.load(context)
+    var automations by remember(context) { mutableStateOf<List<SavedAutomation>?>(null) }
+    var localRefresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(context, refreshTrigger, localRefresh) {
+        automations = withContext(Dispatchers.IO) { AutomationStore.load(context) }
     }
 
     GlassPageScaffold(
@@ -203,7 +207,8 @@ fun AutomationsScreen(
         }
     ) { padding ->
         val bottomPadding = maxOf(bottomBarPadding, padding.calculateBottomPadding()) + 12.dp
-        if (automations.isEmpty()) {
+        val loadedAutomations = automations
+        if (loadedAutomations?.isEmpty() == true) {
             Box(
                 modifier = Modifier.fillMaxSize().padding(
                     start = 24.dp,
@@ -230,7 +235,7 @@ fun AutomationsScreen(
                     )
                 }
             }
-        } else {
+        } else if (loadedAutomations != null) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(160.dp),
                 modifier = Modifier
@@ -255,22 +260,29 @@ fun AutomationsScreen(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
                     )
                 }
-                items(automations) { automation ->
+                items(loadedAutomations, key = { it.id }) { automation ->
                     AutomationCard(
                         automation = automation,
+                        isRunning = automation.id in runningAutomationIds,
                         onClick = { onEditAutomation(automation) },
-                        onRun = {
+                        onRun = run@{
+                            if (automation.id in runningAutomationIds) return@run
+                            runningAutomationIds = runningAutomationIds + automation.id
                             coroutineScope.launch {
-                                val result = executor.execute(automation.blocks)
-                                Toast.makeText(
-                                    context,
-                                    resources.getString(
-                                        if (result.success) R.string.automation_result_success
-                                        else R.string.automation_result_failure,
-                                        result.message
-                                    ),
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                try {
+                                    val result = executor.execute(automation.blocks)
+                                    Toast.makeText(
+                                        context,
+                                        resources.getString(
+                                            if (result.success) R.string.automation_result_success
+                                            else R.string.automation_result_failure,
+                                            result.message
+                                        ),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } finally {
+                                    runningAutomationIds = runningAutomationIds - automation.id
+                                }
                             }
                         },
                         onLongPress = {
@@ -315,19 +327,19 @@ fun AutomationsScreen(
                             onClick = { showDeleteConfirm = false },
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
+                        GlassActionButton(
                             text = stringResource(R.string.delete),
+                            destructive = true,
                             onClick = {
                                 if (AutomationStore.delete(context, automation.id)) {
                                     showDeleteConfirm = false
-                                    automations = AutomationStore.load(context)
+                                    localRefresh++
                                     onRefreshNeeded()
                                 } else {
                                     Toast.makeText(context, R.string.automation_save_error, Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
                         )
                     }
                 }
@@ -377,7 +389,7 @@ fun AutomationsScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
+                        GlassActionButton(
                             text = stringResource(R.string.import_confirmed),
                             onClick = {
                                 pendingImport?.let { config ->
@@ -391,7 +403,6 @@ fun AutomationsScreen(
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
                         )
                     }
                 }
@@ -435,7 +446,7 @@ fun AutomationsScreen(
                             },
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
+                        GlassActionButton(
                             text = stringResource(R.string.import_confirmed),
                             onClick = {
                                 pendingAutomationImport?.let { automation ->
@@ -447,7 +458,7 @@ fun AutomationsScreen(
                                         Toast.LENGTH_SHORT
                                     ).show()
                                     if (saved) {
-                                        automations = AutomationStore.load(context)
+                                        localRefresh++
                                         onRefreshNeeded()
                                         showAutomationImportConfirm = false
                                         pendingAutomationImport = null
@@ -455,7 +466,6 @@ fun AutomationsScreen(
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
                         )
                     }
                 }
@@ -529,8 +539,7 @@ fun AutomationsScreen(
                                         items(config.intents, key = { it.name }) { action ->
                                             Box(
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(Color(0xFFDBEBFC))
+                                                    .glassInlineControl()
                                                     .combinedClickable(
                                                         onClick = { },
                                                         onLongClick = {
@@ -544,7 +553,7 @@ fun AutomationsScreen(
                                                 Text(
                                                     text = action.name,
                                                     style = MiuixTheme.textStyles.body2,
-                                                    color = Color(0xFF0A84FF),
+                                                    color = MiuixTheme.colorScheme.onSurface,
                                                     fontWeight = FontWeight.Medium
                                                 )
                                             }
@@ -596,8 +605,9 @@ fun AutomationsScreen(
                                         onClick = { showIntentDeleteConfirm = false },
                                         modifier = Modifier.weight(1f)
                                     )
-                                    TextButton(
+                                    GlassActionButton(
                                         text = stringResource(R.string.delete),
+                            destructive = true,
                                         onClick = {
                                             if (ImportedIntentStore.deleteIntent(context, config.packageName, action.name)) {
                                                 importedConfigs = ImportedIntentStore.loadAll(context)
@@ -607,7 +617,6 @@ fun AutomationsScreen(
                                             }
                                         },
                                         modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.textButtonColorsPrimary()
                                     )
                                 }
                             }
@@ -648,8 +657,9 @@ fun AutomationsScreen(
                                         onClick = { showAppDeleteConfirm = false },
                                         modifier = Modifier.weight(1f)
                                     )
-                                    TextButton(
+                                    GlassActionButton(
                                         text = stringResource(R.string.delete),
+                            destructive = true,
                                         onClick = {
                                             if (ImportedIntentStore.deleteApp(context, config.packageName)) {
                                                 importedConfigs = ImportedIntentStore.loadAll(context)
@@ -659,7 +669,6 @@ fun AutomationsScreen(
                                             }
                                         },
                                         modifier = Modifier.weight(1f),
-                                        colors = ButtonDefaults.textButtonColorsPrimary()
                                     )
                                 }
                             }
@@ -674,6 +683,7 @@ fun AutomationsScreen(
 @Composable
 private fun AutomationCard(
     automation: SavedAutomation,
+    isRunning: Boolean,
     onClick: () -> Unit,
     onLongPress: () -> Unit,
     onRun: () -> Unit
@@ -693,11 +703,20 @@ private fun AutomationCard(
                 AutomationIcon(automation.icon, modifier = Modifier.size(32.dp))
                 Text(text = automation.name, style = MiuixTheme.textStyles.body1)
             }
-            IconButton(onClick = onRun, modifier = Modifier.size(48.dp)) {
+            GlassIconButton(
+                onClick = onRun,
+                size = 48.dp,
+                shadow = null,
+                // Keep taps on the button while running so they do not open the card's editor.
+                modifier = Modifier.semantics {
+                    role = Role.Button
+                    if (isRunning) disabled()
+                }
+            ) {
                 Icon(
                     imageVector = MiuixIcons.Symbol.Play.toImageVector(),
                     contentDescription = stringResource(R.string.run_named_automation, automation.name),
-                    tint = MiuixTheme.colorScheme.primary
+                    tint = if (isRunning) MiuixTheme.colorScheme.onSurfaceVariantSummary else MiuixTheme.colorScheme.onSurface
                 )
             }
         }
@@ -792,11 +811,7 @@ fun CreateAutomationDialog(
                                                 .weight(1f)
                                                 .padding(4.dp)
                                                 .aspectRatio(1f)
-                                                .clip(RoundedCornerShape(24.dp))
-                                                .background(
-                                                    if (selected) MiuixTheme.colorScheme.primary
-                                                    else MiuixTheme.colorScheme.secondaryContainer
-                                                )
+                                                .glassInlineControl(selected)
                                                 .selectable(selected = selected, role = Role.RadioButton) {
                                                     icon = choice.storedValue
                                                 },
@@ -806,8 +821,7 @@ fun CreateAutomationDialog(
                                                 choice.storedValue,
                                                 modifier = Modifier.size(26.dp),
                                                 contentDescription = stringResource(choice.label),
-                                                tint = if (selected) MiuixTheme.colorScheme.onPrimary
-                                                else MiuixTheme.colorScheme.onSurface
+                                                tint = MiuixTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -822,7 +836,7 @@ fun CreateAutomationDialog(
             }
 
             val defaultName = stringResource(R.string.new_automation)
-            TextButton(
+            GlassActionButton(
                 text = stringResource(R.string.done),
                 onClick = {
                     val finalName = nameState.text.toString().ifBlank { defaultName }
@@ -831,7 +845,6 @@ fun CreateAutomationDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp, vertical = 16.dp),
-                colors = ButtonDefaults.textButtonColorsPrimary()
             )
         }
     }

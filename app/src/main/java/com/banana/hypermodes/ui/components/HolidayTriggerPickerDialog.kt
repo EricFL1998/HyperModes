@@ -46,15 +46,11 @@ fun HolidayTriggerPickerDialog(
             ) {
                 options.forEach { (value, label) ->
                     val selected = kind == value
-                    TextButton(
+                    GlassActionButton(
                         text = label,
                         onClick = { kind = value },
                         modifier = Modifier.weight(1f),
-                        colors = if (selected) {
-                            ButtonDefaults.textButtonColorsPrimary()
-                        } else {
-                            ButtonDefaults.textButtonColors()
-                        }
+                        active = selected
                     )
                 }
             }
@@ -77,11 +73,10 @@ fun HolidayTriggerPickerDialog(
                     onClick = onDismissRequest,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(
+                GlassActionButton(
                     text = stringResource(R.string.done),
                     onClick = { onConfirm(kind) },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary()
                 )
             }
         }

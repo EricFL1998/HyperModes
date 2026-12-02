@@ -65,4 +65,19 @@ class UpdateManagerTest {
             result?.url
         )
     }
+
+    @Test
+    fun `selects the HyperModes APK from a joint release`() {
+        val result = UpdateManager.selectUpdate(
+            """[{"tag_name":"os4-4.0.0", "assets":[
+                {"name":"IntentCatcher-2.0.0.apk","browser_download_url":"https://github.com/EricFL1998/HyperModes/releases/download/os4-4.0.0/IntentCatcher-2.0.0.apk"},
+                {"name":"os4-4.0.0.apk","browser_download_url":"https://github.com/EricFL1998/HyperModes/releases/download/os4-4.0.0/os4-4.0.0.apk"}
+            ]}]""", "3.2.1"
+        )
+
+        assertEquals(
+            "https://github.com/EricFL1998/HyperModes/releases/download/os4-4.0.0/os4-4.0.0.apk",
+            result?.url
+        )
+    }
 }

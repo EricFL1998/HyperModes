@@ -16,12 +16,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.utils.UpdateInfo
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import androidx.compose.foundation.clickable
 
 @Composable
 fun UpdateDialog(
@@ -92,54 +88,26 @@ fun UpdateDialog(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Later button
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .squircleSurface(
-                            color = MiuixTheme.colorScheme.secondaryContainer,
-                            cornerRadius = 25.dp
-                        )
-                        .clickable { onDismiss() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.later),
-                        style = MiuixTheme.textStyles.body1,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                // Update Now button
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp)
-                        .squircleSurface(
-                            color = MiuixTheme.colorScheme.primary,
-                            cornerRadius = 25.dp
-                        )
-                        .clickable {
-                            onDismiss()
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.url)).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                // Silent fail
+                GlassActionButton(
+                    text = stringResource(R.string.later),
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassActionButton(
+                    text = stringResource(R.string.go_update),
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        onDismiss()
+                        try {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(updateInfo.url)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.go_update),
-                        style = MiuixTheme.textStyles.body1,
-                        color = MiuixTheme.colorScheme.onPrimary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {
+                            // Keep the sheet dismissed if there is no browser.
+                        }
+                    }
+                )
             }
         }
     }

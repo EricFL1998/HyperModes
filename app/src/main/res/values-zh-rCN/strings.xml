@@ -448,6 +448,7 @@
     <string name="execute_on_trigger">触发时执行</string>
     <string name="execute_actions">执行操作</string>
     <string name="execute_otherwise">否则执行</string>
+    <string name="automation_if_condition_scope">判断条件</string>
     <string name="start">开始</string>
     <string name="repeat_label">重复</string>
     <string name="no_modes_create_first">暂无模式，请先在「模式」页创建</string>

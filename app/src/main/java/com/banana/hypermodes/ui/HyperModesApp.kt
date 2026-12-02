@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -139,9 +140,8 @@ fun HyperModesApp() {
         // required anyway — go straight to the main tabs (modes/automations).
         mutableStateOf<Screen>(Screen.MainTabs)
     }
-    // Remember which main tab the user is on so returning from a detail
-    // screen (e.g. automation editor) lands back on the same tab.
-    var mainTabPage by remember { mutableStateOf(0) }
+    // Own the pager above the screen transitions so returning to the tabs reuses its position.
+    val mainTabsPagerState = rememberPagerState { 2 }
 
     // Restore the last known schedule immediately so the UI never flashes
     // placeholder times while waiting for the hook's first reply.
@@ -331,8 +331,7 @@ fun HyperModesApp() {
                 is Screen.MainTabs -> {
                     MainTabsScreen(
                         modes = modes,
-                        initialPage = mainTabPage,
-                        onPageChange = { page -> mainTabPage = page },
+                        pagerState = mainTabsPagerState,
                         onBack = { (context as? android.app.Activity)?.finish() },
                         onModeClick = { mode ->
                             when {
@@ -460,7 +459,7 @@ fun HyperModesApp() {
                 is Screen.BedtimeIntro -> {
                     BedtimeIntroScreen(
                         onBack = {
-                            mainTabPage = 0
+                            mainTabsPagerState.requestScrollToPage(0)
                             currentScreen = Screen.MainTabs
                         },
                         onSetup = {
@@ -472,7 +471,7 @@ fun HyperModesApp() {
                 is Screen.DrivingIntro -> {
                     DrivingIntroScreen(
                         onBack = {
-                            mainTabPage = 0
+                            mainTabsPagerState.requestScrollToPage(0)
                             currentScreen = Screen.MainTabs
                         },
                         onSetup = {
@@ -495,7 +494,7 @@ fun HyperModesApp() {
                         onBack = {
                             compoundTriggerDraft = null
                             showCompoundTriggerDialog = false
-                            mainTabPage = 0
+                            mainTabsPagerState.requestScrollToPage(0)
                             currentScreen = Screen.MainTabs
                         },
                         onOpenDisplayOptions = { updated ->
@@ -754,7 +753,7 @@ fun HyperModesApp() {
                         AutomationEditorScreen(
                             automation = loaded,
                             onBack = {
-                                mainTabPage = 1 // 返回时回到自动化 tab
+                                mainTabsPagerState.requestScrollToPage(1)
                                 currentScreen = Screen.MainTabs
                             },
                             onSave = { blocks ->
@@ -780,7 +779,7 @@ fun HyperModesApp() {
                         )
                     } else {
                         LaunchedEffect(Unit) {
-                            mainTabPage = 1
+                            mainTabsPagerState.requestScrollToPage(1)
                             currentScreen = Screen.MainTabs
                         }
                     }

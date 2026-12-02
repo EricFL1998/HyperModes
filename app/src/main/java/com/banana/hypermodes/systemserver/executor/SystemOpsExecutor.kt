@@ -8,11 +8,14 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
+import android.os.IBinder
+import android.os.PersistableBundle
 import android.provider.Settings
 import android.bluetooth.BluetoothManager
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.utils.HyperLog
 
 /**
@@ -24,6 +27,41 @@ import com.banana.hypermodes.utils.HyperLog
  * - SystemModeHook 的 ACTION_SYSTEM_OP bridge（应用进程广播转发）
  */
 class SystemOpsExecutor(private val context: Context) {
+
+    fun setAppsSuspended(packages: List<String>, suspended: Boolean): Boolean {
+        if (packages.isEmpty()) return false
+        return try {
+            val serviceManager = Class.forName("android.os.ServiceManager")
+            val binder = serviceManager.getMethod("getService", String::class.java)
+                .invoke(null, "package") as? IBinder ?: return false
+            val manager = Class.forName("android.content.pm.IPackageManager")
+            val stub = Class.forName("android.content.pm.IPackageManager\$Stub")
+            val service = stub.getMethod("asInterface", IBinder::class.java)
+                .invoke(null, binder) ?: return false
+            // Android 17 returns the packages for which the suspend or resume request was rejected.
+            val method = manager.getMethod(
+                "setPackagesSuspendedAsUser",
+                Array<String>::class.java,
+                Boolean::class.javaPrimitiveType,
+                PersistableBundle::class.java,
+                PersistableBundle::class.java,
+                Class.forName("android.content.pm.SuspendDialogInfo"),
+                Int::class.javaPrimitiveType,
+                String::class.java,
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            )
+            val rejected = method.invoke(
+                service, packages.toTypedArray(), suspended, null, null, null, 0,
+                Protocol.MODULE_PACKAGE, 0, 0
+            ) as? Array<*>
+            log("setAppsSuspended($suspended): rejected=${rejected?.joinToString()}")
+            rejected?.isEmpty() == true
+        } catch (e: Exception) {
+            Log.w(TAG, "setAppsSuspended failed", e)
+            false
+        }
+    }
 
     /** 直接写 Settings（namespace: system/secure/global）。system_server 有全部写权限。 */
     fun writeSetting(namespace: String, key: String, value: String): Boolean {

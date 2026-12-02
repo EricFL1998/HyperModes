@@ -2,10 +2,23 @@ package com.banana.hypermodes.ui
 
 import com.banana.hypermodes.automation.blockType
 import com.banana.hypermodes.ui.components.AutomationBlockIcon
+import com.banana.hypermodes.ui.components.automationTriggerSymbol
+import com.banana.hypermodes.ui.components.glassInlineControl
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,7 +33,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -39,6 +50,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.automation.AutomationCatalog
+import com.banana.hypermodes.automation.BlockType
 import com.banana.hypermodes.automation.localizedDescription
 import com.banana.hypermodes.automation.localizedLabel
 import com.banana.hypermodes.automation.localizedName
@@ -69,17 +81,14 @@ data class AutomationAction(
     val intentTrigger: Boolean = false
 )
 
-/**
- * 自动化操作选择对话框（底部弹出，图一样式）。
- * iOS 分组卡片列表：无搜索框，按分类以粗体分组标题引领，
- * 每行为独立大圆角卡片——左彩色图标 + 双行文字 + 右侧圆形 i 信息按钮。
- */
+/** Searchable catalog of triggers, actions and conditions for the current editor scope. */
 @Composable
 fun AutomationActionDialog(
     show: Boolean,
     onDismiss: () -> Unit,
     onActionSelected: (AutomationAction) -> Unit = {},
-    categories: Set<AutomationCatalog.Category>? = null
+    categories: Set<AutomationCatalog.Category>? = null,
+    conditionsOnly: Boolean = false
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf<Any?>(null) }
@@ -94,22 +103,40 @@ fun AutomationActionDialog(
         }
     }
 
-    // 切换分类（含切回"全部"）时列表回到顶部
-    LaunchedEffect(selectedCategory) {
-        listState.scrollToItem(0)
+    // A new filter starts at the top, including when clearing a search.
+    LaunchedEffect(selectedCategory, searchQuery) {
+        listState.requestScrollToItem(0)
     }
 
     // 可用分类（未限定 categories 时展示全部；被限定则只展示限定分类）
-    val availableCategories = remember(categories) {
-        if (categories == null) AutomationCatalog.Category.entries
-        else categories.toList()
+    val availableCategories = remember(categories, conditionsOnly) {
+        when {
+            conditionsOnly -> listOf(AutomationCatalog.Category.CONDITION, AutomationCatalog.Category.LOGIC)
+            categories == null -> AutomationCatalog.Category.entries
+            else -> categories.toList()
+        }
     }
+    val actionGroups = AutomationCatalog.grouped()
+        .filterKeys { it in availableCategories }
+        .mapValues { (_, entries) ->
+            entries.filterNot { conditionsOnly && it.id == BlockType.TriggerIntent.id }
+        }
 
     // 已导入的意图：app 名作为类别，每个 IntentAction 作为一个操作。
     // 用进程级缓存，避免每次弹窗/重组都重新读 SharedPreferences。
     val context = LocalContext.current
     val resources = LocalResources.current
-    val importedConfigs = remember { ImportedIntentStore.loadAllCached(context) }
+    val triggersOnly = categories == setOf(AutomationCatalog.Category.TRIGGER)
+    val importedConfigs = remember(context, show, conditionsOnly, triggersOnly) {
+        if (conditionsOnly || triggersOnly) emptyList() else ImportedIntentStore.loadAllCached(context)
+    }
+    val title = stringResource(
+        when {
+            triggersOnly -> R.string.automation_add_trigger
+            conditionsOnly -> R.string.automation_category_condition
+            else -> R.string.select_action
+        }
+    )
 
     /** 根据 id 判断当前选中项是否为某个意图类别。 */
     fun isIntentCategorySelected(packageName: String): Boolean =
@@ -119,7 +146,7 @@ fun AutomationActionDialog(
         backdrop = LocalPageBackdrop.current,
         show = show,
         onDismissRequest = onDismiss,
-        title = stringResource(R.string.select_action),
+        title = title,
         insideMargin = DpSize(0.dp, 0.dp)
     ) {
         Column(
@@ -127,24 +154,12 @@ fun AutomationActionDialog(
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
         ) {
-            // 搜索框（最顶部，可搜索全部操作）
-            SearchBar(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                inputField = {
-                    InputField(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it },
-                        onSearch = { },
-                        expanded = false,
-                        onExpandedChange = { },
-                        label = stringResource(R.string.search_all_actions_hint)
-                    )
-                },
-                expanded = false,
-                onExpandedChange = { }
-            ) { }
+            AutomationPickerSearch(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                label = stringResource(if (triggersOnly) R.string.automation_search_triggers else R.string.search_all_actions_hint),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            )
 
             // 分类按钮（横向滚动胶囊），点一下列表自动切换
             LazyRow(
@@ -164,6 +179,7 @@ fun AutomationActionDialog(
                     CategoryChip(
                         label = category.localizedLabel(resources),
                         selected = selectedCategory == category,
+                        icon = if (category == AutomationCatalog.Category.TRIGGER) rememberSymbolPainter(automationTriggerSymbol) else null,
                         onClick = { selectedCategory = category }
                     )
                 }
@@ -177,8 +193,7 @@ fun AutomationActionDialog(
             }
 
             // 分组操作列表（按分类，以粗体标题分组）
-            val allActions = AutomationCatalog.visibleEntries
-                .filter { categories == null || it.category in categories }
+            val allActions = actionGroups.values.flatten()
                 .filter { selectedCategory == null || selectedCategory is AutomationCatalog.Category && it.category == selectedCategory }
                 .map { it.toAutomationAction() }
             // 已导入意图操作：按 app 名分组，每个 IntentAction 一个操作
@@ -214,18 +229,26 @@ fun AutomationActionDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                state = listState
+                state = listState,
+                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)
             ) {
-                if (searchQuery.isBlank()) {
+                if (filteredActions.isEmpty() && filteredIntentActions.isEmpty()) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.automation_no_matching_blocks),
+                            style = MiuixTheme.textStyles.body2,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(24.dp)
+                        )
+                    }
+                } else if (searchQuery.isBlank()) {
                     if (selectedCategory == null) {
                         // 全部：按分类分组展示，带粗体标题
-                        AutomationCatalog.grouped()
-                            .filter { (category, _) -> categories == null || category in categories }
-                            .forEach { (category, entries) ->
+                        actionGroups.forEach { (category, entries) ->
                                 item(key = "header-${category.name}") {
                                     Text(
                                         text = category.localizedLabel(resources),
-                                        style = MiuixTheme.textStyles.headline1.copy(fontWeight = FontWeight.Bold),
+                                        style = MiuixTheme.textStyles.title3,
                                         modifier = Modifier.padding(
                                             start = 20.dp,
                                             top = 20.dp,
@@ -248,7 +271,7 @@ fun AutomationActionDialog(
                             item(key = "header-intent-${config.packageName}") {
                                 Text(
                                     text = config.appName,
-                                    style = MiuixTheme.textStyles.headline1.copy(fontWeight = FontWeight.Bold),
+                                    style = MiuixTheme.textStyles.title3,
                                     modifier = Modifier.padding(
                                         start = 20.dp,
                                         top = 20.dp,
@@ -320,7 +343,6 @@ fun AutomationActionDialog(
     }
 }
 
-/** 图一样式的操作选项卡片：左图标 + 双行文字 + 右侧圆形 i 按钮。 */
 @Composable
 private fun ActionOptionCard(
     action: AutomationAction,
@@ -332,9 +354,9 @@ private fun ActionOptionCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
-            .padding(bottom = 10.dp),
-        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        cornerRadius = 20.dp,
+            .padding(bottom = 6.dp),
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+        cornerRadius = 18.dp,
         onClick = onClick
     ) {
         Row(
@@ -364,39 +386,94 @@ private fun ActionOptionCard(
                 }
             }
 
+            Box(Modifier.padding(start = 10.dp).size(32.dp).glassInlineControl(), contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
         }
     }
 }
 
-/** 分类胶囊按钮：选中态主题色高亮，未选中灰底。 */
 @Composable
 private fun CategoryChip(
     label: String,
     selected: Boolean,
+    icon: Painter? = null,
     onClick: () -> Unit
 ) {
-    val backgroundColor = if (selected) {
-        MiuixTheme.colorScheme.primary
-    } else {
-        MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-    }
-    val contentColor = if (selected) {
-        MiuixTheme.colorScheme.onPrimary
-    } else {
-        MiuixTheme.colorScheme.onSurface
-    }
-    Box(
+    Row(
         modifier = Modifier
             .padding(end = 8.dp, bottom = 4.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(backgroundColor)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 17.dp, vertical = 7.dp)
+            .glassInlineControl(selected)
+            .selectable(selected = selected, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
+        if (icon != null) {
+            Icon(painter = icon, contentDescription = null, modifier = Modifier.padding(end = 6.dp).size(16.dp))
+        }
         Text(
             text = label,
             style = MiuixTheme.textStyles.body2,
-            color = contentColor
+            color = MiuixTheme.colorScheme.onSurface
         )
     }
+}
+
+@Composable
+internal fun AutomationPickerSearch(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val outline = MiuixTheme.colorScheme.onSurface.copy(alpha = if (focused) 0.55f else 0.28f)
+    SearchBar(
+        modifier = modifier,
+        inputField = {
+            InputField(
+                query = query,
+                onQueryChange = onQueryChange,
+                onSearch = {},
+                expanded = false,
+                onExpandedChange = {},
+                label = label,
+                modifier = Modifier.fillMaxWidth().border(1.dp, outline, CircleShape),
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier.padding(start = 12.dp, end = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Search),
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }, minWidth = 44.dp, minHeight = 44.dp) {
+                            Icon(
+                                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                contentDescription = stringResource(R.string.automation_clear_search),
+                                modifier = Modifier.size(16.dp),
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                    }
+                },
+                interactionSource = interaction
+            )
+        },
+        expanded = false,
+        onExpandedChange = {},
+    ) {}
 }

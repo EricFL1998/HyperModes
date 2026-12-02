@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
 import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
@@ -95,7 +96,7 @@ fun PolarisDiagnosticScreen(
 
             // Run Probe Button
             item {
-                TextButton(
+                GlassActionButton(
                     text = stringResource(
                         if (isProbing) R.string.polaris_probe_running else R.string.polaris_probe_run
                     ),
@@ -109,7 +110,6 @@ fun PolarisDiagnosticScreen(
                     },
                     enabled = !isProbing,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColorsPrimary()
                 )
             }
 

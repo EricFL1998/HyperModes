@@ -201,6 +201,7 @@
     <string name="automation_execution_enabled">%1$s turned on</string>
     <string name="automation_execution_disabled">%1$s turned off</string>
     <string name="automation_execution_setting_failed">Could not change %1$s</string>
+    <string name="automation_execution_block_failed">Could not execute %1$s</string>
     <string name="automation_execution_step_limit">Stopped after reaching the execution step limit</string>
     <string name="automation_execution_completed">Automation completed</string>
     <string name="automation_execution_comment_skipped">Comment skipped</string>
@@ -240,6 +241,8 @@
     <string name="automation_execution_pause_apps_failed">Could not pause the apps</string>
     <string name="automation_execution_resume_apps_failed">Could not resume the apps</string>
     <string name="automation_execution_if_missing_condition">Add a condition to the If block</string>
+    <string name="automation_execution_missing_logic_conditions">Add at least one condition to the group</string>
+    <string name="automation_execution_invalid_condition">%1$s cannot be used as a condition</string>
     <string name="automation_execution_no_matching_actions">Condition matched. There are no actions to run.</string>
     <string name="automation_execution_no_else_actions">Condition did not match. There are no alternative actions to run.</string>
     <string name="automation_execution_repeat_empty">Repeat completed. There were no actions to run.</string>
@@ -255,7 +258,9 @@
     <string name="automation_execution_no_devices">None</string>
     <string name="automation_execution_bluetooth_trigger_status">Connected Bluetooth devices: %1$s. %2$s.</string>
     <string name="automation_execution_battery_check">Battery level: %1$d%% %2$s %3$d%%</string>
+    <string name="automation_execution_battery_unavailable">Battery level is unavailable</string>
     <string name="automation_execution_check_time">Current time: %1$s. Range: %2$s to %3$s (%4$s). %5$s.</string>
+    <string name="automation_execution_invalid_time">Set a valid time first</string>
     <string name="automation_execution_wifi_trigger_status">Current WiFi: %1$s. %2$s.</string>
     <string name="automation_execution_weekday_check">Today is %1$s. %2$s.</string>
     <string name="automation_execution_network_check">Current network: %1$s</string>
@@ -280,4 +285,14 @@
     <string name="automation_execution_tts_spoken">Read aloud: %1$s</string>
     <string name="automation_execution_tts_failed">Could not read the text aloud</string>
     <string name="automation_execution_condition_status">%1$s: %2$s</string>
+    <string name="automation_add_trigger">Add trigger</string>
+    <string name="automation_action_section">Action</string>
+    <string name="automation_add_to_branch">Add to %1$s</string>
+    <string name="automation_remove_block">Remove %1$s</string>
+    <string name="automation_no_matching_blocks">No matching blocks</string>
+    <string name="automation_expand_options">Show options</string>
+    <string name="automation_collapse_options">Hide options</string>
+    <string name="automation_wait_duration">%1$d s</string>
+    <string name="automation_search_triggers">Search triggers</string>
+    <string name="automation_clear_search">Clear search</string>
 </resources>

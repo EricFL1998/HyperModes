@@ -43,7 +43,9 @@ internal fun GlassPageScaffold(
                 topBar = {
                     CompositionLocalProvider(LocalPageBackdrop provides contentBackdrop, content = topBar)
                 },
-                bottomBar = bottomBar,
+                bottomBar = {
+                    CompositionLocalProvider(LocalPageBackdrop provides contentBackdrop, content = bottomBar)
+                },
                 floatingActionButton = {
                     CompositionLocalProvider(
                         LocalPageBackdrop provides contentBackdrop,

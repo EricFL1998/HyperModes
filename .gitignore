@@ -14,6 +14,20 @@
 !app/src/main/AndroidManifest.xml
 !app/build.gradle.kts
 
+# Intent Catcher is a separate APK built with the same Gradle wrapper.
+!intent-catcher/
+!intent-catcher/build.gradle.kts
+!intent-catcher/src/
+!intent-catcher/src/main/
+!intent-catcher/src/main/AndroidManifest.xml
+!intent-catcher/src/main/java/
+!intent-catcher/src/main/java/**
+!intent-catcher/src/main/res/
+!intent-catcher/src/main/res/**
+!intent-catcher/src/test/
+!intent-catcher/src/test/java/
+!intent-catcher/src/test/java/**
+
 # Allow test code
 !app/src/test/
 !app/src/test/java/
@@ -47,6 +61,7 @@ tools/
 
 # Still ignore build outputs
 app/build/
+intent-catcher/build/
 build/
 .gradle/
 *.iml

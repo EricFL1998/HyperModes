@@ -98,6 +98,24 @@ class AutomationSerializationTest {
     }
 
     @Test
+    fun `duplicate block ids are made unique throughout the decoded tree`() {
+        val dto = sampleAutomation().toDto()
+        val root = dto.blocks.single()
+        val repeated = root.children.first().copy(id = root.id)
+        val reserved = root.children.last().copy(id = "${root.id}#2")
+        val duplicateIds = dto.copy(
+            blocks = listOf(root.copy(children = listOf(repeated, reserved), elseChildren = listOf(repeated)))
+        )
+
+        val restored = duplicateIds.toAutomation().blocks.single()
+        assertEquals(root.id, restored.id)
+        assertEquals(reserved.id, restored.children.last().id)
+        val ids = listOf(restored.id) + restored.children.map { it.id } + restored.elseChildren.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        assertEquals(restored, duplicateIds.toAutomation().blocks.single())
+    }
+
+    @Test
     fun `unrecognized block types keep their original serialized identifiers`() {
         val dto = sampleBlock().toDto().copy(typeId = "future_action")
 

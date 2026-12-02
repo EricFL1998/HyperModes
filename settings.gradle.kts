@@ -25,4 +25,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "HyperModes"
-include(":app")
+include(":app", ":intent-catcher")

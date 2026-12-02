@@ -55,6 +55,7 @@ object UpdateManager {
             ?.second ?: return null
         val apk = newest.assets.filter { asset ->
             apkName.matches(asset.name) && !asset.name.contains("unsigned", ignoreCase = true) &&
+                !asset.name.startsWith("IntentCatcher-", ignoreCase = true) &&
                 asset.downloadUrl == "$RELEASE_URL/download/${newest.tag}/${asset.name}"
         }.maxByOrNull { !it.name.endsWith("-debug.apk", ignoreCase = true) }
         return UpdateInfo(

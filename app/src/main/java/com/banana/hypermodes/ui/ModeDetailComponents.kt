@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import android.bluetooth.BluetoothManager
@@ -609,18 +610,16 @@ fun WakeAlarmTurnOffDialog(
         onDismissRequest = onDismiss
     ) {
         Column {
-            TextButton(
+            GlassActionButton(
                 text = stringResource(R.string.turn_off_once),
                 onClick = onOnce,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.textButtonColorsPrimary()
             )
             Spacer(modifier = Modifier.height(12.dp))
-            TextButton(
+            GlassActionButton(
                 text = stringResource(R.string.turn_off_always),
                 onClick = onAlways,
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.textButtonColorsPrimary()
             )
             Spacer(modifier = Modifier.height(12.dp))
             TextButton(

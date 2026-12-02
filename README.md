@@ -39,3 +39,7 @@ HyperModes 的核心逻辑运行在 `system_server` 进程中。App 本身仅作
 <img width="610" height="1328" alt="Screenshot_2026-07-27-08-27-35-836_com miui home" src="https://github.com/user-attachments/assets/b53623f4-ca6a-467f-824e-8e5bbf8c2d8b" />
 <img width="610" height="1328" alt="Screenshot_2026-07-27-08-27-38-526_com miui home" src="https://github.com/user-attachments/assets/d40d7f11-b113-418f-801a-0e662acdf666" />
 
+
+## Intent Catcher
+
+仓库中的 `intent-catcher` 模块独立打包为 Intent Catcher APK。它可在 Root 设备上查看目标应用的系统日志事件，并通过 Android 文件选择器导出或合并可导入 HyperModes 的 JSON。两个 APK 在同一个 GitHub Release 中发布。

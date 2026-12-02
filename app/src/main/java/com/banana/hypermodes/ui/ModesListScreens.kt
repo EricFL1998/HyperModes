@@ -1,9 +1,11 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
 import com.banana.hypermodes.ui.components.GlassBackButton
 import com.banana.hypermodes.ui.components.ModeIcon
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.content.Context
@@ -20,7 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,8 +69,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 @Composable
 fun MainTabsScreen(
     modes: List<Mode>,
-    initialPage: Int = 0,
-    onPageChange: (Int) -> Unit = {},
+    pagerState: PagerState,
     onBack: () -> Unit,
     onModeClick: (Mode) -> Unit,
     onCreateCustom: () -> Unit,
@@ -100,24 +101,8 @@ fun MainTabsScreen(
             )
         )
     }
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { tabs.size })
     val backdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
     val pageBackdrop = rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
-
-    // When returning from a detail screen (e.g. automation editor), rememberPagerState
-    // restores the saved page instead of honoring the new initialPage. Force the pager
-    // to the requested tab so back navigation lands on the correct tab.
-    LaunchedEffect(initialPage) {
-        if (pagerState.currentPage != initialPage) {
-            pagerState.scrollToPage(initialPage)
-        }
-    }
-
-    // Keep the restored tab in sync with both swipes and navigation taps.
-    LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.currentPage }
-            .collect { page -> onPageChange(page) }
-    }
 
     Scaffold(
         modifier = Modifier.layerBackdrop(pageBackdrop),
@@ -161,6 +146,8 @@ fun MainTabsScreen(
         val bottomBarPadding = padding.calculateBottomPadding()
         HorizontalPager(
             state = pagerState,
+            // Keep the other tab ready to draw when a tap or swipe starts.
+            beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize().layerBackdrop(backdrop)
         ) { page ->
             when (page) {
@@ -323,6 +310,8 @@ fun ModesListScreenContent(
             {
                 GlassFloatingActionButton(
                     backdrop = LocalPageBackdrop.current,
+                    material = GlassTopAppBarDefaults.buttonMaterial(),
+                    fill = GlassTopAppBarDefaults.buttonFill(),
                     onClick = {
                         val deleted = DefaultModes.get()
                             .filter { builtIn -> modes.none { it.id == builtIn.id } }
@@ -336,7 +325,7 @@ fun ModesListScreenContent(
                     Icon(
                         imageVector = MiuixIcons.Symbol.Add.toImageVector(),
                         contentDescription = stringResource(R.string.create_mode),
-                        tint = MiuixTheme.colorScheme.onPrimary
+                        tint = MiuixTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -387,9 +376,8 @@ fun ModesListScreenContent(
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                             )
                             Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(
+                            GlassActionButton(
                                 text = stringResource(R.string.grant_permission),
-                                colors = ButtonDefaults.textButtonColorsPrimary(),
                                 onClick = {
                                     context.startActivity(
                                         Intent(
@@ -548,7 +536,7 @@ fun ModesListScreenContent(
                             onClick = { showDeleteConfirm = false },
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
+                        GlassActionButton(
                             text = stringResource(R.string.delete),
                             onClick = {
                                 showDeleteConfirm = false
@@ -556,7 +544,6 @@ fun ModesListScreenContent(
                                 // This will be handled in the parent by not including it in the list
                             },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
                         )
                     }
                 }

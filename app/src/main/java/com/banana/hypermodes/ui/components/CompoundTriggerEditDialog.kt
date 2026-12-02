@@ -46,11 +46,10 @@ fun CompoundTriggerEditDialog(
 
             // Add trigger button
             item {
-                TextButton(
+                GlassActionButton(
                     text = "+ ${stringResource(R.string.add_trigger_to_group)}",
                     onClick = onAddTrigger,
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColorsPrimary()
                 )
             }
 
@@ -66,11 +65,10 @@ fun CompoundTriggerEditDialog(
                         onClick = onDismissRequest,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(
+                    GlassActionButton(
                         text = stringResource(R.string.done),
                         onClick = onConfirm,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
                         enabled = triggers.isNotEmpty()
                     )
                 }

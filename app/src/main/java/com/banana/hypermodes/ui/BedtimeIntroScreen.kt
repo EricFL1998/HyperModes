@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
 import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
@@ -97,10 +98,10 @@ fun BedtimeIntroScreen(onBack: () -> Unit, onSetup: () -> Unit = {}) {
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 24.dp)
             ) {
-                TextButton(
+                GlassActionButton(
                     text = stringResource(R.string.setup_sleep),
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    backdrop = LocalPageBackdrop.current,
                     onClick = {
                         onSetup()
                         openBedtimeSetup(context)

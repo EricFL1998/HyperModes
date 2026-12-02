@@ -101,11 +101,10 @@ fun NfcTriggerPickerDialog(
                     onClick = onDismissRequest,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(
+                GlassActionButton(
                     text = stringResource(R.string.done),
                     onClick = { onConfirm(tagId) },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary()
                 )
             }
         }

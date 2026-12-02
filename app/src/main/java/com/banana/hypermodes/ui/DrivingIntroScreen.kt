@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
 import com.banana.hypermodes.ui.components.GlassBackButton
 import com.banana.hypermodes.ui.components.ModeIcon
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -54,10 +55,10 @@ fun DrivingIntroScreen(
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 24.dp)
             ) {
-                TextButton(
+                GlassActionButton(
                     text = stringResource(R.string.setup_driving),
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    backdrop = LocalPageBackdrop.current,
                     onClick = onSetup
                 )
             }

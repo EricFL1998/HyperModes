@@ -94,14 +94,13 @@ fun TimePickerDialog(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(modifier = Modifier.width(20.dp))
-                TextButton(
+                GlassActionButton(
                     text = stringResource(R.string.done),
                     onClick = {
                         onConfirm(hour, minute)
                         onDismissRequest()
                     },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary()
                 )
             }
         }

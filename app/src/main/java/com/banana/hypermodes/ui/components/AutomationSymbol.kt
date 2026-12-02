@@ -69,6 +69,7 @@ import top.yukonga.miuix.kmp.icon.symbol.SunProtectionAdvised
 import top.yukonga.miuix.kmp.icon.symbol.Talkback
 import top.yukonga.miuix.kmp.icon.symbol.Tasks
 import top.yukonga.miuix.kmp.icon.symbol.Timer
+import top.yukonga.miuix.kmp.icon.symbol.ToggleControlShortcut
 import top.yukonga.miuix.kmp.icon.symbol.Unlock
 import top.yukonga.miuix.kmp.icon.symbol.VolumeOff
 import top.yukonga.miuix.kmp.icon.symbol.VolumeUp
@@ -78,6 +79,8 @@ import top.yukonga.miuix.kmp.icon.symbol.WorldClock
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+internal val automationTriggerSymbol = MiuixIcons.Symbol.ToggleControlShortcut
 
 internal data class AutomationSymbolChoice(
     val storedValue: String,

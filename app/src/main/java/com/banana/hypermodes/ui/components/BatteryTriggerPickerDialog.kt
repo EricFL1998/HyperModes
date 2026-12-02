@@ -52,15 +52,11 @@ fun BatteryTriggerPickerDialog(
             ) {
                 operatorOptions.forEach { (value, label) ->
                     val selected = operator == value
-                    TextButton(
+                    GlassActionButton(
                         text = label,
                         onClick = { operator = value },
                         modifier = Modifier.weight(1f),
-                        colors = if (selected) {
-                            ButtonDefaults.textButtonColorsPrimary()
-                        } else {
-                            ButtonDefaults.textButtonColors()
-                        }
+                        active = selected
                     )
                 }
             }
@@ -97,11 +93,10 @@ fun BatteryTriggerPickerDialog(
                     onClick = onDismissRequest,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(
+                GlassActionButton(
                     text = stringResource(R.string.done),
                     onClick = { onConfirm(threshold, operator) },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary()
                 )
             }
         }

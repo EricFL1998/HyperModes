@@ -215,9 +215,7 @@ class AiKeyHook(private val module: XposedModule) {
         val id = target.removePrefix("automation:").trim()
         if (id.isEmpty()) return false
         return try {
-            val automation = AutomationStore.load(context).firstOrNull { it.id == id } ?: return false
-            AutomationStore.update(context, automation.copy(enabled = !automation.enabled))
-            true
+            AutomationStore.update(context, id) { current -> current.copy(enabled = !current.enabled) }
         } catch (t: Throwable) {
             log("toggle automation $id failed: ${t.message}")
             false

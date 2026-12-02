@@ -1,5 +1,6 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
 import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
@@ -275,7 +276,7 @@ fun IntentTriggerPickerScreen(
                             onClick = { showImportDialog = false },
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
+                        GlassActionButton(
                             text = stringResource(R.string.import_confirmed),
                             onClick = {
                                 importedConfig?.let { config ->
@@ -288,7 +289,6 @@ fun IntentTriggerPickerScreen(
                                 }
                             },
                             modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary()
                         )
                     }
                 }

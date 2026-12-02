@@ -1,5 +1,7 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
+import com.banana.hypermodes.ui.components.glassInlineControl
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.ModeIcon
 import com.banana.hypermodes.ui.components.modeSymbols
@@ -44,12 +46,9 @@ import com.banana.hypermodes.R
 import androidx.compose.ui.res.painterResource
 import com.banana.hypermodes.data.ModeIconMapper
 import com.banana.hypermodes.data.Mode
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.squircle.squircleBackground
-import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -146,11 +145,7 @@ fun EditModeDialog(
                                                 .weight(1f)
                                                 .padding(4.dp)
                                                 .aspectRatio(1f)
-                                                .squircleSurface(
-                                                    color = if (selected) MiuixTheme.colorScheme.primary
-                                                    else MiuixTheme.colorScheme.secondaryContainer,
-                                                    cornerRadius = 20.dp
-                                                )
+                                                .glassInlineControl(selected)
                                                 .selectable(selected = selected, role = Role.RadioButton) {
                                                     icon = choice.storedValue
                                                 },
@@ -160,8 +155,7 @@ fun EditModeDialog(
                                                 choice.storedValue,
                                                 modifier = Modifier.size(26.dp),
                                                 contentDescription = stringResource(choice.label),
-                                                tint = if (selected) MiuixTheme.colorScheme.onPrimary
-                                                else MiuixTheme.colorScheme.onSurface
+                                                tint = MiuixTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -175,10 +169,9 @@ fun EditModeDialog(
                 }
             }
 
-            TextButton(
+            GlassActionButton(
                 text = stringResource(R.string.done),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 12.dp),
-                colors = ButtonDefaults.textButtonColorsPrimary(),
                 onClick = {
                     val updated = mode.copy(
                         name = nameState.text.toString().trim().ifEmpty { mode.name },

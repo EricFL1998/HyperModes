@@ -161,8 +161,35 @@ internal fun SavedAutomationDto.toAutomation(): SavedAutomation = SavedAutomatio
     enabled = enabled,
     createdAt = createdAt,
     lastModified = lastModified,
-    blocks = blocks.map { it.toBlock() }
+    blocks = blocks.toBlocksWithUniqueIds()
 )
+
+private fun List<BlockDto>.toBlocksWithUniqueIds(): List<AutomationBlock> {
+    val reservedIds = mutableSetOf<String>()
+    var hasDuplicates = false
+    fun reserveIds(block: BlockDto) {
+        if (!reservedIds.add(block.id)) hasDuplicates = true
+        block.children.forEach(::reserveIds)
+        block.elseChildren.forEach(::reserveIds)
+    }
+    forEach(::reserveIds)
+    if (!hasDuplicates) return map { it.toBlock() }
+
+    // Preserve original IDs and give each repeated ID a stable, unused suffix.
+    val assignedIds = mutableSetOf<String>()
+    val suffixes = mutableMapOf<String, Int>()
+    fun uniqueId(id: String): String {
+        if (assignedIds.add(id)) return id
+        var suffix = suffixes[id] ?: 2
+        var candidate = "$id#$suffix"
+        while (!reservedIds.add(candidate)) {
+            candidate = "$id#${++suffix}"
+        }
+        suffixes[id] = suffix + 1
+        return candidate
+    }
+    return map { it.toBlock(::uniqueId) }
+}
 
 internal fun AutomationBlock.toDto(): BlockDto = BlockDto(
     id = id,
@@ -175,15 +202,17 @@ internal fun AutomationBlock.toDto(): BlockDto = BlockDto(
     elseChildren = elseChildren.map { it.toDto() }
 )
 
-internal fun BlockDto.toBlock(): AutomationBlock = AutomationBlock(
-    id = id,
+internal fun BlockDto.toBlock(): AutomationBlock = toBlock { it }
+
+private fun BlockDto.toBlock(resolveId: (String) -> String): AutomationBlock = AutomationBlock(
+    id = resolveId(id),
     type = BlockType.fromId(typeId) ?: BlockType.Unsupported(typeId),
     label = label,
     icon = icon,
     iconColor = Color(iconColorArgb.toULong()),
     parameters = parameters.map { it.toParameter() },
-    children = children.map { it.toBlock() },
-    elseChildren = elseChildren.map { it.toBlock() }
+    children = children.map { it.toBlock(resolveId) },
+    elseChildren = elseChildren.map { it.toBlock(resolveId) }
 )
 
 internal fun BlockParameter.toDto(): ParameterDto = when (this) {

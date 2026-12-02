@@ -11,6 +11,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +41,8 @@ fun AutomationActionPickerScreen(
 ) {
     BackHandler(onBack = onBack)
     var searchQuery by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    LaunchedEffect(searchQuery) { listState.requestScrollToItem(0) }
 
     val resources = LocalResources.current
     val groupedActions = if (searchQuery.isEmpty()) {
@@ -74,7 +77,8 @@ fun AutomationActionPickerScreen(
                 .scrollEndHaptic()
                 .overScrollVertical()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = padding
+            contentPadding = padding,
+            state = listState
         ) {
             item {
                 Spacer(modifier = Modifier.height(12.dp))
@@ -82,21 +86,12 @@ fun AutomationActionPickerScreen(
 
             // 搜索框
             item {
-                SearchBar(
-                    modifier = Modifier.padding(bottom = 12.dp),
-                    inputField = {
-                        InputField(
-                            query = searchQuery,
-                            onQueryChange = { searchQuery = it },
-                            onSearch = { },
-                            expanded = false,
-                            onExpandedChange = { },
-                            label = stringResource(R.string.search_operations_hint)
-                        )
-                    },
-                    expanded = false,
-                    onExpandedChange = { }
-                ) { }
+                AutomationPickerSearch(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    label = stringResource(R.string.search_operations_hint),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp)
+                )
             }
 
             // 分组操作列表

@@ -1,5 +1,13 @@
 package com.banana.hypermodes.ui
 
+import com.banana.hypermodes.ui.components.GlassActionButton
+import com.banana.hypermodes.ui.components.AutomationIcon
+import com.banana.hypermodes.ui.components.glassInlineControl
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
 import com.banana.hypermodes.ui.components.GlassOverflowButton
 import com.banana.hypermodes.ui.components.GlassOverflowMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
@@ -7,6 +15,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import com.banana.hypermodes.ui.components.ModeIcon
 import com.banana.hypermodes.ui.components.AutomationBlockIcon
 import com.banana.hypermodes.ui.components.automationBlockSymbol
+import com.banana.hypermodes.ui.components.automationTriggerSymbol
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ColorFilter
@@ -36,6 +45,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,6 +55,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,7 +77,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import com.banana.hypermodes.R
@@ -89,6 +100,7 @@ import com.banana.hypermodes.automation.BlockParameter
 import com.banana.hypermodes.automation.BlockType
 import com.banana.hypermodes.automation.toAutomationBlock
 import com.banana.hypermodes.automation.AutomationExecutor
+import com.banana.hypermodes.automation.isConditionBlock
 import com.banana.hypermodes.automation.isTriggerBlock
 import com.banana.hypermodes.automation.localizedAutomationChoice
 import com.banana.hypermodes.automation.localizedLabel
@@ -117,14 +129,20 @@ fun AutomationEditorScreen(
     onRename: (SavedAutomation) -> Unit = {},
     onDelete: (SavedAutomation) -> Boolean = { true }
 ) {
-    var blocks by remember { mutableStateOf(automation.blocks) }
+    var blocks by remember(automation.id) { mutableStateOf(automation.blocks) }
     var showAddActionDialog by remember { mutableStateOf(false) }
+    var addCategories by remember { mutableStateOf<Set<AutomationCatalog.Category>?>(null) }
+    fun openAddPicker(categories: Set<AutomationCatalog.Category>? = null) {
+        addCategories = categories
+        showAddActionDialog = true
+    }
+    var addBlockTarget by remember { mutableStateOf<AddBlockTarget?>(null) }
 
     /** 从"当"模块中临时拖出的意图块（落位前不会真正插进列表）。 */
     var pendingIntent by remember { mutableStateOf<AutomationBlock?>(null) }
     /** 临时意图原本所在的"当"块 id，取消/落回时用来定位。 */
     var pendingIntentSource by remember { mutableStateOf<String?>(null) }
-    val dragController = remember { DragController() }
+    val dragController = remember(automation.id) { DragController() }
     var appPickRequest by remember { mutableStateOf<AppPickRequest?>(null) }
     var wifiPickRequest by remember { mutableStateOf<WifiPickRequest?>(null) }
     var bluetoothPickRequest by remember { mutableStateOf<BluetoothPickRequest?>(null) }
@@ -154,23 +172,36 @@ fun AutomationEditorScreen(
     val coroutineScope = rememberCoroutineScope()
     var isExecuting by remember { mutableStateOf(false) }
 
+    fun finishDrag() {
+        val pending = pendingIntent
+        val sourceId = pendingIntentSource
+        if (pending != null && sourceId != null) {
+            blocks = updateBlockInTree(blocks, sourceId) { it.bindIntent(pending) }
+        }
+        pendingIntent = null
+        pendingIntentSource = null
+        dragController.draggedBlockId = null
+        dragController.dropTargetId = null
+        dragController.gapIndicator = null
+    }
+
     // 拖拽落点：
     // - targetId == null：拖回顶层
     // - 目标块（普通或触发器）：按 before 插到其上方/下方（重排）
     //   拖入触发器 `{}` 作用域由 onDropIntoScope 单独处理
-    LaunchedEffect(Unit) {
-        dragController.onDrop = { draggedId, targetId, before ->
+    LaunchedEffect(automation.id) {
+        dragController.onDrop = drop@{ draggedId, targetId, before ->
             // 处理从"当"模块中拖出的临时意图块（Phantom）：
             // 它不在 blocks 列表里，需要在这里直接插入到落点位置。
             val pending = pendingIntent
             if (pending != null && draggedId == pending.id) {
-                pendingIntent = null
-                pendingIntentSource = null
                 blocks = if (targetId != null) {
-                    insertBlockRelativeTo(blocks, pending, targetId, before)
+                    insertBlockRelativeTo(blocks, pending, targetId, before) ?: return@drop
                 } else {
                     if (before) listOf(pending) + blocks else blocks + pending
                 }
+                pendingIntent = null
+                pendingIntentSource = null
             } else if (targetId != null) {
                 blocks = moveBlockBeforeAfter(blocks, draggedId, targetId, before)
             } else {
@@ -182,28 +213,14 @@ fun AutomationEditorScreen(
                 }
             }
         }
-        dragController.onDropIntoScope = { draggedId, targetId ->
+        dragController.onDropIntoScope = dropIntoScope@{ draggedId, targetId ->
             // 处理从"当"模块中拖出的临时意图块
+            val targetBlock = findBlock(blocks, targetId) ?: return@dropIntoScope
             val pending = pendingIntent
             if (pending != null && draggedId == pending.id) {
-                val targetBlock = findBlock(blocks, targetId)
-                if (targetBlock?.type is BlockType.TriggerIntent) {
+                if (targetBlock.type is BlockType.TriggerIntent) {
                     // 落回任意"当"块：把意图绑定回去
-                    blocks = updateBlockInTree(blocks, targetId) { b ->
-                        b.copy(
-                            parameters = b.parameters.map { p ->
-                                when (p.key) {
-                                    "packageName" -> (p as? BlockParameter.StringParam)
-                                        ?.copy(value = pending.stringParam("packageName"))
-                                    "intentName" -> (p as? BlockParameter.StringParam)
-                                        ?.copy(value = pending.stringParam("intentName"))
-                                    "action" -> (p as? BlockParameter.StringParam)
-                                        ?.copy(value = pending.stringParam("action"))
-                                    else -> p
-                                } ?: p
-                            }
-                        )
-                    }
+                    blocks = updateBlockInTree(blocks, targetId) { it.bindIntent(pending) }
                 } else {
                     // 落到其它触发器 {} 里：作为普通子块插入
                     blocks = addBlockToChildren(blocks, targetId, pending)
@@ -213,27 +230,13 @@ fun AutomationEditorScreen(
             } else {
                 // 复用 {} 作用域拖入逻辑：意图块拖进"当"（TriggerIntent）时，
                 // 把意图参数绑定到"当"块，并移除意图块；其余走原有移入 children 逻辑。
-                val targetBlock = findBlock(blocks, targetId)
                 val draggedBlock = findBlock(blocks, draggedId)
-                if (targetBlock?.type is BlockType.TriggerIntent &&
+                if (targetBlock.type is BlockType.TriggerIntent &&
                     draggedBlock?.type is BlockType.SendIntent
                 ) {
                     val (withoutDragged, _) = extractBlockFromTree(blocks, draggedId)
-                    blocks = updateBlockInTree(withoutDragged, targetId) { b ->
-                        b.copy(
-                            parameters = b.parameters.map { p ->
-                                when (p.key) {
-                                    "packageName" -> (p as? BlockParameter.StringParam)
-                                        ?.copy(value = draggedBlock.stringParam("packageName"))
-                                    "intentName" -> (p as? BlockParameter.StringParam)
-                                        ?.copy(value = draggedBlock.stringParam("intentName"))
-                                    "action" -> (p as? BlockParameter.StringParam)
-                                        ?.copy(value = draggedBlock.stringParam("action"))
-                                    else -> p
-                                } ?: p
-                            }
-                        )
-                    }
+                    if (findBlock(withoutDragged, targetId) == null) return@dropIntoScope
+                    blocks = updateBlockInTree(withoutDragged, targetId) { it.bindIntent(draggedBlock) }
                 } else {
                     blocks = moveBlockIntoParent(blocks, draggedId, targetId)
                 }
@@ -259,7 +262,7 @@ fun AutomationEditorScreen(
                     GlassBackButton(onClick = ::saveAndExit)
                 },
                 actions = {
-                    IconButton(
+                    GlassIconButton(
                         onClick = {
                             if (!isExecuting && blocks.isNotEmpty()) {
                                 isExecuting = true
@@ -288,11 +291,13 @@ fun AutomationEditorScreen(
                                 }
                             }
                         },
-                        enabled = !isExecuting && blocks.isNotEmpty()
+                        modifier = Modifier.semantics { if (isExecuting || blocks.isEmpty()) disabled() }
                     ) {
                         Icon(
                             imageVector = MiuixIcons.Symbol.Play.toImageVector(),
-                            contentDescription = stringResource(R.string.action_test)
+                            contentDescription = stringResource(R.string.action_test),
+                            tint = if (isExecuting || blocks.isEmpty()) MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            else MiuixTheme.colorScheme.onSurface
                         )
                     }
                     GlassOverflowButton(overflowAnchor, onClick = { showOverflowMenu = true })
@@ -329,12 +334,17 @@ fun AutomationEditorScreen(
         floatingActionButton = {
             GlassFloatingActionButton(
                 backdrop = LocalPageBackdrop.current,
-                onClick = { showAddActionDialog = true }
+                material = GlassTopAppBarDefaults.buttonMaterial(),
+                fill = GlassTopAppBarDefaults.buttonFill(),
+                onClick = {
+                    addBlockTarget = null
+                    openAddPicker()
+                }
             ) {
                 Icon(
                     imageVector = MiuixIcons.Symbol.Add.toImageVector(),
                     contentDescription = stringResource(R.string.add),
-                    tint = MiuixTheme.colorScheme.onPrimary
+                    tint = MiuixTheme.colorScheme.onSurface
                 )
             }
         }
@@ -377,8 +387,9 @@ fun AutomationEditorScreen(
                         onClick = { showDeleteConfirm = false },
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(
+                    GlassActionButton(
                         text = stringResource(R.string.delete),
+                        destructive = true,
                         onClick = {
                             if (onDelete(automation)) {
                                 showDeleteConfirm = false
@@ -386,7 +397,6 @@ fun AutomationEditorScreen(
                             }
                         },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary()
                     )
                 }
             }
@@ -400,34 +410,10 @@ fun AutomationEditorScreen(
                 // 顶层区域也是放置目标：按落点位置插到最前或追加末尾
                 .dragAndDropTarget(
                     shouldStartDragAndDrop = { isHyperModesBlockDrag(it) },
-                    target = remember {
+                    target = remember(automation.id) {
                         object : DragAndDropTarget {
                             override fun onEnded(event: DragAndDropEvent) {
-                                // 如果临时拖出的意图没有成功落位，取消时还原回原来的"当"块
-                                val pending = pendingIntent
-                                val sourceId = pendingIntentSource
-                                if (pending != null && sourceId != null) {
-                                    blocks = updateBlockInTree(blocks, sourceId) { b ->
-                                        b.copy(
-                                            parameters = b.parameters.map { p ->
-                                                when (p.key) {
-                                                    "packageName" -> (p as? BlockParameter.StringParam)
-                                                        ?.copy(value = pending.stringParam("packageName"))
-                                                    "intentName" -> (p as? BlockParameter.StringParam)
-                                                        ?.copy(value = pending.stringParam("intentName"))
-                                                    "action" -> (p as? BlockParameter.StringParam)
-                                                        ?.copy(value = pending.stringParam("action"))
-                                                    else -> p
-                                                } ?: p
-                                            }
-                                        )
-                                    }
-                                    pendingIntent = null
-                                    pendingIntentSource = null
-                                }
-                                dragController.draggedBlockId = null
-                                dragController.dropTargetId = null
-                                dragController.gapIndicator = null
+                                finishDrag()
                             }
 
                             override fun onDrop(event: DragAndDropEvent): Boolean {
@@ -488,15 +474,16 @@ fun AutomationEditorScreen(
             )
         ) {
             item {
-                Text(
-                    text = if (blocks.isEmpty()) {
-                        stringResource(R.string.add_first_action_hint)
-                    } else {
-                        stringResource(R.string.actions_added_count, blocks.size)
+                AutomationEditorHeader(
+                    automation = automation,
+                    onAddTrigger = {
+                        addBlockTarget = null
+                        openAddPicker(setOf(AutomationCatalog.Category.TRIGGER))
                     },
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp)
+                    onAddAction = {
+                        addBlockTarget = null
+                        openAddPicker(AutomationCatalog.Category.entries.filterNot { it == AutomationCatalog.Category.TRIGGER }.toSet())
+                    }
                 )
             }
 
@@ -519,37 +506,40 @@ fun AutomationEditorScreen(
                     ) {
                     BlockCard(
                         block = block,
-                        isTrigger = block.isTriggerBlock(),
                         dragController = dragController,
                         onUpdate = { updated ->
                             blocks = blocks.map { if (it.id == updated.id) updated else it }
                         },
-                        onPickApps = { param ->
+                        onPickApps = { target, param ->
                             appPickRequest = AppPickRequest(
-                                blockId = block.id,
+                                blockId = target.id,
                                 paramKey = param.key,
                                 initial = param.value.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
-                                single = block.type is BlockType.OpenApp
+                                single = target.type is BlockType.OpenApp
                             )
                         },
-                        onPickWifi = { param ->
+                        onPickWifi = { target, param ->
                             wifiPickRequest = WifiPickRequest(
-                                blockId = block.id,
+                                blockId = target.id,
                                 paramKey = param.key
                             )
                         },
-                        onPickBluetooth = { param ->
+                        onPickBluetooth = { target, param ->
                             bluetoothPickRequest = BluetoothPickRequest(
-                                blockId = block.id,
+                                blockId = target.id,
                                 paramKey = param.key
                             )
                         },
-                        onDetachIntent = {
+                        onAddBlock = { blockId, branch ->
+                            addBlockTarget = AddBlockTarget(blockId, branch)
+                            openAddPicker()
+                        },
+                        onDetachIntent = { target ->
                             // 拖出：立即解绑"当"并生成独立意图块插入到"当"之后，
                             // 返回新块 id 作为拖拽源（跟手、挤开、可插上下）。
-                            val pkg = block.stringParam("packageName")
-                            val name = block.stringParam("intentName")
-                            val action = block.stringParam("action")
+                            val pkg = target.stringParam("packageName")
+                            val name = target.stringParam("intentName")
+                            val action = target.stringParam("action")
                             val newId = java.util.UUID.randomUUID().toString()
                             val intentBlock = AutomationBlock(
                                 id = newId,
@@ -564,7 +554,7 @@ fun AutomationEditorScreen(
                                 )
                             )
                             // 清空原"当"块的绑定参数，让它显示空槽位"拖入意图"
-                            blocks = updateBlockInTree(blocks, block.id) { b ->
+                            blocks = updateBlockInTree(blocks, target.id) { b ->
                                 b.copy(
                                     parameters = b.parameters.map { p ->
                                         when (p.key) {
@@ -578,13 +568,14 @@ fun AutomationEditorScreen(
                             }
                             // 记录临时意图块和它来自哪个"当"块，供落点/取消时处理
                             pendingIntent = intentBlock
-                            pendingIntentSource = block.id
+                            pendingIntentSource = target.id
                             dragController.draggedBlockId = newId
                             dragController.draggedHeightPx =
-                                dragController.blockBounds[block.id]?.height ?: 0f
+                                dragController.blockBounds[target.id]?.height ?: 0f
                             dragController.draggedSubtreeIds = emptySet()
                             newId
                         },
+                        onDragStartFailed = ::finishDrag,
                         onRemove = {
                             blocks = blocks.filter { it.id != block.id }
                         },
@@ -607,8 +598,20 @@ fun AutomationEditorScreen(
     AutomationActionDialog(
         show = showAddActionDialog,
         onDismiss = { showAddActionDialog = false },
+        categories = addCategories,
+        conditionsOnly = addBlockTarget?.branch?.conditionsOnly == true,
         onActionSelected = { action ->
-            blocks = blocks + action.toAutomationBlock()
+            val newBlock = action.toAutomationBlock()
+            val target = addBlockTarget
+            blocks = if (target == null) blocks + newBlock else {
+                updateBlockInTree(blocks, target.blockId) { parent ->
+                    when (target.branch) {
+                        BlockBranch.IF_CONDITION -> parent.copy(children = listOf(newBlock) + parent.children)
+                        BlockBranch.IF_ELSE -> parent.copy(elseChildren = parent.elseChildren + newBlock)
+                        BlockBranch.ACTIONS, BlockBranch.CONDITIONS -> parent.copy(children = parent.children + newBlock)
+                    }
+                }
+            }
             showAddActionDialog = false
         }
     )
@@ -700,19 +703,12 @@ private fun WifiTriggerEditor(
         verticalAlignment = Alignment.CenterVertically
     ) {
         TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
-        // WiFi 图标
-        AutomationBlockIcon(
-            type = block.type,
-            backgroundTint = block.iconColor,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+
 
         // WiFi 名称胶囊（点击弹选择器）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable { ssidParam?.let(onPickWifi) }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
@@ -720,7 +716,7 @@ private fun WifiTriggerEditor(
             Text(
                 text = ssidParam?.value?.takeIf { it.isNotBlank() }
                     ?: stringResource(R.string.editor_any_wifi),
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -730,15 +726,14 @@ private fun WifiTriggerEditor(
         // 条件胶囊（点击弹菜单）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable { showConnectMenu = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = (connectParam?.value ?: "已加入").localizedAutomationChoice(context),
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -804,7 +799,8 @@ private fun IntentTriggerEditor(
     block: AutomationBlock,
     onUpdate: (AutomationBlock) -> Unit,
     dragController: DragController? = null,
-    onDetachIntent: () -> String? = { null }
+    onDetachIntent: () -> String? = { null },
+    onDragStartFailed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -848,6 +844,11 @@ private fun IntentTriggerEditor(
             bottom = c.bottom - r.top
         )
     }
+    val currentCapsule by rememberUpdatedState(capsuleLocalRect)
+    val currentBound by rememberUpdatedState(bound)
+    val currentBlock by rememberUpdatedState(block)
+    val detachIntent by rememberUpdatedState(onDetachIntent)
+    val dragStartFailed by rememberUpdatedState(onDragStartFailed)
 
     Row(
         modifier = Modifier
@@ -856,10 +857,10 @@ private fun IntentTriggerEditor(
             .pointerInput(block.id) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { startOffset ->
-                        val inCapsule = capsuleLocalRect?.contains(startOffset) == true
-                        if (bound && inCapsule) {
+                        val inCapsule = currentCapsule?.contains(startOffset) == true
+                        if (currentBound && inCapsule) {
                             // 长按意图胶囊：把意图拖出成独立块
-                            val newId = onDetachIntent()
+                            val newId = detachIntent()
                             if (newId != null) {
                                 dragController?.let { dc ->
                                     dc.draggedBlockId = newId
@@ -878,12 +879,13 @@ private fun IntentTriggerEditor(
                                     backgroundColor = cardBackground.toArgb(),
                                     textColor = cardText.toArgb()
                                 )
-                                view.startDragAndDrop(
+                                val started = view.startDragAndDrop(
                                     ClipData.newPlainText("hypermodes_block", newId),
                                     shadow,
                                     newId,
                                     0
                                 )
+                                if (!started) dragStartFailed()
                             }
                         } else {
                             // 长按空白处：整体拖动"当"模块（包括 {} 子操作）
@@ -891,7 +893,7 @@ private fun IntentTriggerEditor(
                                 dc.draggedBlockId = block.id
                                 dc.draggedHeightPx =
                                     dc.blockBounds[block.id]?.height ?: 0f
-                                dc.draggedSubtreeIds = collectSubtreeIds(block)
+                                dc.draggedSubtreeIds = collectSubtreeIds(currentBlock)
                             }
                             val shadow = BlockDragShadowBuilder(
                                 label = shadowLabel,
@@ -904,12 +906,13 @@ private fun IntentTriggerEditor(
                                 backgroundColor = cardBackground.toArgb(),
                                 textColor = cardText.toArgb()
                             )
-                            view.startDragAndDrop(
+                            val started = view.startDragAndDrop(
                                 ClipData.newPlainText("hypermodes_block", block.id),
                                 shadow,
                                 block.id,
                                 0
                             )
+                            if (!started) dragStartFailed()
                         }
                     },
                     onDrag = { change, _ -> change.consume() },
@@ -920,25 +923,18 @@ private fun IntentTriggerEditor(
         verticalAlignment = Alignment.CenterVertically
     ) {
         TriggerWord(R.string.editor_intent_when_prefix, Modifier.padding(end = 6.dp))
-        // 意图图标
-        AutomationBlockIcon(
-            type = block.type,
-            backgroundTint = block.iconColor,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+
         // 意图名胶囊（空槽位提示拖入）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .onGloballyPositioned { capsuleBounds = it.boundsInWindow() }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = displayText,
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -1040,19 +1036,13 @@ private fun SendIntentEditor(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 意图图标
-        AutomationBlockIcon(
-            type = block.type,
-            backgroundTint = block.iconColor,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+
         // 【app 名称】【意图名称】
         Text(
             text = "$appName · $intentName",
             style = MiuixTheme.textStyles.body1,
             fontWeight = FontWeight.Medium,
-            color = Color(0xFF0A84FF)
+            color = MiuixTheme.colorScheme.onSurface
         )
     }
 }
@@ -1095,26 +1085,19 @@ private fun BluetoothTriggerEditor(
         verticalAlignment = Alignment.CenterVertically
     ) {
         TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
-        // 蓝牙图标
-        AutomationBlockIcon(
-            type = block.type,
-            backgroundTint = block.iconColor,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+
 
         // 设备胶囊（点击弹选择器）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable { deviceParam?.let(onPickBluetooth) }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = deviceName ?: stringResource(R.string.editor_any_bluetooth),
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -1124,15 +1107,14 @@ private fun BluetoothTriggerEditor(
         // 条件胶囊（点击弹菜单）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable { showConnectMenu = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = (connectParam?.value ?: "已连接").localizedAutomationChoice(context),
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -1226,27 +1208,20 @@ private fun StateChipEditor(
     ) {
         if (showWhenSuffix) {
             TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
-            // 状态图标
-            AutomationBlockIcon(
-                type = block.type,
-                backgroundTint = block.iconColor,
-                modifier = Modifier.size(24.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
+
         }
 
         // 状态胶囊（点击弹菜单切换）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable { showStateMenu = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = (stateParam?.value ?: "开启").localizedAutomationChoice(context),
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -1349,26 +1324,19 @@ private fun BatteryLevelEditor(
         if (showWhenSuffix) {
             TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         }
-        // 状态图标
-        AutomationBlockIcon(
-            type = block.type,
-            backgroundTint = block.iconColor,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+
 
         // 运算符胶囊（点击弹菜单）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable { showOperatorMenu = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = (operatorParam?.value ?: "高于").localizedAutomationChoice(context),
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -1378,15 +1346,14 @@ private fun BatteryLevelEditor(
         // 百分比胶囊（点击弹滚动数字选择器）
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable { showLevelPicker = true }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = stringResource(R.string.editor_percentage, levelParam?.value ?: 20),
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -1470,21 +1437,11 @@ private fun BatteryLevelEditor(
                     label = { resources.getString(R.string.editor_percentage, it) }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MiuixTheme.colorScheme.primary)
-                        .clickable { showLevelPicker = false }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.done),
-                        style = MiuixTheme.textStyles.body1,
-                        color = MiuixTheme.colorScheme.onPrimary
-                    )
-                }
+                GlassActionButton(
+                    text = stringResource(R.string.done),
+                    onClick = { showLevelPicker = false },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -1530,13 +1487,7 @@ private fun SentenceChipEditor(
         if (showWhenSuffix) {
             TriggerWord(R.string.editor_when_prefix, Modifier.padding(end = 6.dp))
         }
-        // 状态图标
-        AutomationBlockIcon(
-            type = block.type,
-            backgroundTint = block.iconColor,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
+
 
         // 主参数胶囊
         mainKeys.forEach { key ->
@@ -1559,20 +1510,7 @@ private fun SentenceChipEditor(
 
         // 高级选项展开按钮（学时间触发器）
         if (advancedKeys.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
-                    .clickable { expanded = !expanded },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = if (expanded) "▲" else "▼",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-            }
+            BlockOptionsButton(expanded = expanded, onClick = { expanded = !expanded })
         }
     }
 
@@ -1645,10 +1583,10 @@ private fun ParamChip(
         }
         is BlockParameter.IntParam -> {
             // max==100 的数值默认是百分比，但重复次数(count)除外
-            label = if (param.max == 100 && param.key != "count") {
-                stringResource(R.string.editor_percentage, param.value)
-            } else {
-                param.value.toString()
+            label = when {
+                param.key == "seconds" -> stringResource(R.string.automation_wait_duration, param.value)
+                param.max == 100 && param.key != "count" -> stringResource(R.string.editor_percentage, param.value)
+                else -> param.value.toString()
             }
             onClick = { showNumberPicker = true }
         }
@@ -1660,7 +1598,7 @@ private fun ParamChip(
                         .count { it.isNotEmpty() }
                     label = if (count > 0) {
                         pluralStringResource(R.plurals.editor_selected_apps, count, count)
-                    } else if (param.key == "package" || type is BlockType.OpenApp) {
+                    } else if (type is BlockType.OpenApp) {
                         stringResource(R.string.select_app)
                     } else {
                         stringResource(R.string.select_app_multi)
@@ -1700,15 +1638,14 @@ private fun ParamChip(
 
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFDBEBFC))
+            .glassInlineControl()
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = Color(0xFF0A84FF),
+            color = MiuixTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Medium,
             style = MiuixTheme.textStyles.body1
         )
@@ -1788,21 +1725,11 @@ private fun ParamChip(
                     }
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MiuixTheme.colorScheme.primary)
-                        .clickable { showNumberPicker = false }
-                        .padding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.done),
-                        style = MiuixTheme.textStyles.body1,
-                        color = MiuixTheme.colorScheme.onPrimary
-                    )
-                }
+                GlassActionButton(
+                    text = stringResource(R.string.done),
+                    onClick = { showNumberPicker = false },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -1878,6 +1805,15 @@ private fun ParamChip(
     }
 }
 
+
+private data class AddBlockTarget(val blockId: String, val branch: BlockBranch)
+
+private enum class BlockBranch(val conditionsOnly: Boolean = false) {
+    IF_CONDITION(conditionsOnly = true),
+    IF_ELSE,
+    ACTIONS,
+    CONDITIONS(conditionsOnly = true)
+}
 
 /** 等待应用选择器返回的参数目标。 */
 private data class AppPickRequest(
@@ -1995,7 +1931,7 @@ private fun insertBlockRelativeTo(
     newBlock: AutomationBlock,
     targetId: String,
     before: Boolean
-): List<AutomationBlock> {
+): List<AutomationBlock>? {
     fun walk(list: List<AutomationBlock>): Pair<List<AutomationBlock>, Boolean> {
         val idx = list.indexOfFirst { it.id == targetId }
         if (idx >= 0) {
@@ -2015,7 +1951,8 @@ private fun insertBlockRelativeTo(
         }
         return mapped to changed
     }
-    return walk(blocks).first
+    val (updated, inserted) = walk(blocks)
+    return updated.takeIf { inserted }
 }
 /** 在块树中按 id 查找块（含嵌套）。 */
 private fun findBlock(
@@ -2035,6 +1972,18 @@ private fun AutomationBlock.stringParam(key: String, default: String = ""): Stri
     parameters.find { it.key == key }
         ?.let { (it as? BlockParameter.StringParam)?.value }
         ?: default
+
+private fun AutomationBlock.bindIntent(intent: AutomationBlock): AutomationBlock = copy(
+    parameters = parameters.map { parameter ->
+        if (parameter is BlockParameter.StringParam &&
+            parameter.key in setOf("packageName", "intentName", "action")
+        ) {
+            parameter.copy(value = intent.stringParam(parameter.key))
+        } else {
+            parameter
+        }
+    }
+)
 
 /** 递归在块树中更新指定 id 的块（找不到时原样返回）。 */
 private fun updateBlockInTree(
@@ -2063,35 +2012,8 @@ private fun moveBlockBeforeAfter(
     if (draggedId == targetId) return blocks
     // 同层级重排：先定位目标块所在列表，把被拖块从树中移除，再插到目标旁边
     val (withoutDragged, dragged) = extractBlockFromTree(blocks, draggedId)
-        ?: return blocks
     if (dragged == null) return blocks
-
-    fun reorder(list: List<AutomationBlock>): List<AutomationBlock> {
-        val idx = list.indexOfFirst { it.id == targetId }
-        if (idx < 0) return list
-        val newList = list.toMutableList()
-        val insertAt = if (before) idx else idx + 1
-        newList.add(insertAt, dragged)
-        return newList
-    }
-
-    fun walk(list: List<AutomationBlock>): Pair<List<AutomationBlock>, Boolean> {
-        val atThisLevel = list.any { it.id == targetId }
-        if (atThisLevel) return reorder(list) to true
-        var changed = false
-        val mapped = list.map { block ->
-            val (newChildren, c1) = walk(block.children)
-            val (newElse, c2) = walk(block.elseChildren)
-            if (c1 || c2) {
-                changed = true
-                block.copy(children = newChildren, elseChildren = newElse)
-            } else block
-        }
-        return mapped to changed
-    }
-
-    val (result, _) = walk(withoutDragged)
-    return result
+    return insertBlockRelativeTo(withoutDragged, dragged, targetId, before) ?: blocks
 }
 
 /** 拖拽结束：把被拖块移入目标触发器容器的 children。 */
@@ -2103,8 +2025,7 @@ private fun moveBlockIntoParent(
     // 拖到自己（或目标父块不存在）：不移动，防止误删
     if (draggedId == targetParentId) return blocks
     val (withoutDragged, dragged) = extractBlockFromTree(blocks, draggedId)
-        ?: return blocks
-    if (dragged == null) return blocks
+    if (dragged == null || findBlock(withoutDragged, targetParentId) == null) return blocks
     return addBlockToChildren(withoutDragged, targetParentId, dragged)
 }
 
@@ -2181,21 +2102,27 @@ private fun removeBlockFromTree(
 @Composable
 private fun BlockCard(
     block: AutomationBlock,
-    isTrigger: Boolean = false,
     dragController: DragController? = null,
     onUpdate: (AutomationBlock) -> Unit,
-    onPickApps: (BlockParameter.StringParam) -> Unit,
-    onPickWifi: (BlockParameter.StringParam) -> Unit = {},
-    onPickBluetooth: (BlockParameter.StringParam) -> Unit = {},
+    onPickApps: (AutomationBlock, BlockParameter.StringParam) -> Unit,
+    onPickWifi: (AutomationBlock, BlockParameter.StringParam) -> Unit,
+    onPickBluetooth: (AutomationBlock, BlockParameter.StringParam) -> Unit,
+    onAddBlock: (String, BlockBranch) -> Unit,
     /** 把"当收到意图时"上绑定的意图拖出还原为独立意图块，返回新块 id。 */
-    onDetachIntent: () -> String? = { null },
+    onDetachIntent: (AutomationBlock) -> String?,
+    onDragStartFailed: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
     nestLevel: Int = 0
 ) {
     // 顶部插入窄条高度（px）：拖到"当"模块顶部极窄边缘时视为插入上方，其余区域（包括意图胶囊）都可以绑定意图。
     val density = LocalDensity.current.density
+    val context = LocalContext.current
     val topInsertBandPx = 12 * density
+    val isIf = block.type is BlockType.IfCondition
+    val isLogic = block.type is BlockType.AndCondition || block.type is BlockType.OrCondition
+    val isRepeat = block.type is BlockType.RepeatCount
+    val hasIfCondition = isIf && block.children.firstOrNull()?.isConditionBlock() == true
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -2346,16 +2273,48 @@ private fun BlockCard(
                     Modifier
                 }
             ),
-        insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-        cornerRadius = 24.dp
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        cornerRadius = 22.dp
     ) {
         Column {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // 内容区（去掉顶部图标+名称行，直接渲染编辑器）
-                Column(modifier = Modifier.weight(1f)) {
+                AutomationBlockIcon(
+                    type = block.type,
+                    backgroundTint = block.iconColor,
+                    modifier = Modifier.size(38.dp),
+                    iconSize = 21.dp
+                )
+                Column(Modifier.weight(1f)) {
+                    val section = when {
+                        block.isTriggerBlock() -> R.string.triggers_section
+                        isIf || isLogic || isRepeat -> R.string.automation_category_control_flow
+                        block.isConditionBlock() -> R.string.automation_category_condition
+                        else -> R.string.automation_action_section
+                    }
+                    Text(
+                        text = stringResource(section),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Text(
+                        text = block.localizedLabel(context),
+                        style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+                IconButton(onClick = onRemove, modifier = Modifier.size(48.dp)) {
+                    Icon(
+                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        contentDescription = stringResource(R.string.automation_remove_block, block.localizedLabel(context)),
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+            }
+            if (block.parameters.isNotEmpty() || block.type == BlockType.TriggerIntent) {
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     if (block.type is BlockType.TriggerTime) {
                         // 时间触发：图一样式的定制编辑器（时间胶囊 + 重复选项）
                         TimeTriggerEditor(
@@ -2367,14 +2326,14 @@ private fun BlockCard(
                         WifiTriggerEditor(
                             block = block,
                             onUpdate = onUpdate,
-                            onPickWifi = { param -> onPickWifi(param) }
+                            onPickWifi = { param -> onPickWifi(block, param) }
                         )
                     } else if (block.type is BlockType.TriggerBluetooth) {
                         // 蓝牙触发：一行句子式编辑器（当 [图标] [设备] [条件] 时）
                         BluetoothTriggerEditor(
                             block = block,
                             onUpdate = onUpdate,
-                            onPickBluetooth = { param -> onPickBluetooth(param) }
+                            onPickBluetooth = { param -> onPickBluetooth(block, param) }
                         )
                     } else if (block.type is BlockType.TriggerBattery ||
                         block.type is BlockType.CheckBatteryLevel
@@ -2460,7 +2419,8 @@ private fun BlockCard(
                             block = block,
                             onUpdate = onUpdate,
                             dragController = dragController,
-                            onDetachIntent = onDetachIntent
+                            onDetachIntent = { onDetachIntent(block) },
+                            onDragStartFailed = onDragStartFailed
                         )
                     } else if (block.type is BlockType.SendIntent) {
                         // 发送意图：一行只显示意图名
@@ -2475,7 +2435,7 @@ private fun BlockCard(
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
-                            onPickApps = { param -> onPickApps(param) },
+                            onPickApps = { param -> onPickApps(block, param) },
                             mainKeys = listOf("package"),
                             showWhenSuffix = block.type is BlockType.TriggerApp
                         )
@@ -2537,7 +2497,7 @@ private fun BlockCard(
                         SentenceChipEditor(
                             block = block,
                             onUpdate = onUpdate,
-                            onPickApps = { param -> onPickApps(param) },
+                            onPickApps = { param -> onPickApps(block, param) },
                             mainKeys = listOf("packages")
                         )
                     } else if (block.type is BlockType.RepeatCount
@@ -2592,28 +2552,10 @@ private fun BlockCard(
                                         )
                                     )
                                 },
-                                onPickApps = { if (it is BlockParameter.StringParam) onPickApps(it) }
+                                onPickApps = { if (it is BlockParameter.StringParam) onPickApps(block, it) }
                             )
                         }
                     }
-                }
-
-                // 右侧 × 删除按钮
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
-                        .clickable(onClick = onRemove),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "×",
-                        fontSize = 20.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        style = MiuixTheme.textStyles.body1
-                    )
                 }
             }
 
@@ -2639,24 +2581,10 @@ private fun BlockCard(
                         )
                         .padding(8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "{ }",
-                            style = MiuixTheme.textStyles.body1,
-                            fontWeight = FontWeight.Bold,
-                            color = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 8.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.execute_on_trigger),
-                            style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    BlockBranchHeading(
+                        label = R.string.execute_on_trigger,
+                        onAdd = { onAddBlock(block.id, BlockBranch.ACTIONS) }
+                    )
                     block.children.forEach { childBlock ->
                         Column(
                             modifier = Modifier.fillMaxWidth()
@@ -2688,6 +2616,9 @@ private fun BlockCard(
                                 onPickApps = onPickApps,
                                 onPickWifi = onPickWifi,
                                 onPickBluetooth = onPickBluetooth,
+                                onAddBlock = onAddBlock,
+                                onDetachIntent = onDetachIntent,
+                                onDragStartFailed = onDragStartFailed,
                                 onRemove = {
                                     onUpdate(
                                         block.copy(
@@ -2720,7 +2651,9 @@ private fun BlockCard(
         
             
             // 显示嵌套的子块（用于 IF、REPEAT 等，触发器已单独渲染作用域）
-            if (!block.isTriggerBlock() && block.children.isNotEmpty() && nestLevel < 3) {
+            if (!block.isTriggerBlock() &&
+                (block.children.isNotEmpty() || isIf || isLogic || isRepeat) && nestLevel < 3
+            ) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Column(
                     modifier = Modifier
@@ -2729,13 +2662,25 @@ private fun BlockCard(
                         .background(MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f))
                         .padding(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.execute_actions),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                    BlockBranchHeading(
+                        label = when {
+                            isIf -> R.string.automation_if_condition_scope
+                            isLogic -> R.string.automation_category_condition
+                            else -> R.string.execute_actions
+                        },
+                        onAdd = when {
+                            isIf && !hasIfCondition -> ({ onAddBlock(block.id, BlockBranch.IF_CONDITION) })
+                            isLogic -> ({ onAddBlock(block.id, BlockBranch.CONDITIONS) })
+                            isRepeat -> ({ onAddBlock(block.id, BlockBranch.ACTIONS) })
+                            else -> null
+                        }
                     )
-                    block.children.forEach { childBlock ->
+                    block.children.forEachIndexed { index, childBlock ->
+                        if (hasIfCondition && index == 1) {
+                            BlockBranchHeading(R.string.execute_actions) {
+                                onAddBlock(block.id, BlockBranch.ACTIONS)
+                            }
+                        }
                         Column(
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -2766,6 +2711,9 @@ private fun BlockCard(
                                     onPickApps = onPickApps,
                                     onPickWifi = onPickWifi,
                                     onPickBluetooth = onPickBluetooth,
+                                    onAddBlock = onAddBlock,
+                                    onDetachIntent = onDetachIntent,
+                                    onDragStartFailed = onDragStartFailed,
                                     onRemove = {
                                         onUpdate(
                                             block.copy(
@@ -2785,11 +2733,16 @@ private fun BlockCard(
                             )
                         }
                     }
+                    if (hasIfCondition && block.children.size == 1) {
+                        BlockBranchHeading(R.string.execute_actions) {
+                            onAddBlock(block.id, BlockBranch.ACTIONS)
+                        }
+                    }
                 }
             }
             
             // 显示 ELSE 分支（仅用于 IF）
-            if (block.elseChildren.isNotEmpty() && nestLevel < 3) {
+            if ((block.elseChildren.isNotEmpty() || hasIfCondition) && nestLevel < 3) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Column(
                     modifier = Modifier
@@ -2798,11 +2751,9 @@ private fun BlockCard(
                         .background(MiuixTheme.colorScheme.tertiaryContainer.copy(alpha = 0.3f))
                         .padding(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.execute_otherwise),
-                        style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                    BlockBranchHeading(
+                        label = R.string.execute_otherwise,
+                        onAdd = if (isIf) ({ onAddBlock(block.id, BlockBranch.IF_ELSE) }) else null
                     )
                     block.elseChildren.forEach { elseBlock ->
                         Column(
@@ -2835,6 +2786,9 @@ private fun BlockCard(
                                     onPickApps = onPickApps,
                                     onPickWifi = onPickWifi,
                                     onPickBluetooth = onPickBluetooth,
+                                    onAddBlock = onAddBlock,
+                                    onDetachIntent = onDetachIntent,
+                                    onDragStartFailed = onDragStartFailed,
                                     onRemove = {
                                         onUpdate(
                                             block.copy(
@@ -2855,6 +2809,83 @@ private fun BlockCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutomationEditorHeader(
+    automation: SavedAutomation,
+    onAddTrigger: () -> Unit,
+    onAddAction: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+        insideMargin = PaddingValues(16.dp),
+        cornerRadius = 24.dp
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(48.dp).glassInlineControl(), contentAlignment = Alignment.Center) {
+                    AutomationIcon(automation.icon, modifier = Modifier.size(28.dp))
+                }
+                Text(text = automation.name, style = MiuixTheme.textStyles.title2)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GlassActionButton(
+                    text = stringResource(R.string.automation_add_trigger),
+                    onClick = onAddTrigger,
+                    icon = rememberSymbolPainter(automationTriggerSymbol),
+                    modifier = Modifier.weight(1f)
+                )
+                GlassActionButton(
+                    text = stringResource(R.string.add_action),
+                    onClick = onAddAction,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockOptionsButton(expanded: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(44.dp).glassInlineControl()) {
+        Icon(
+            painter = rememberSymbolPainter(if (expanded) MiuixIcons.Symbol.ExpandLess else MiuixIcons.Symbol.ExpandMore1),
+            contentDescription = stringResource(if (expanded) R.string.automation_collapse_options else R.string.automation_expand_options),
+            modifier = Modifier.size(20.dp),
+            tint = MiuixTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun BlockBranchHeading(@StringRes label: Int, onAdd: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = stringResource(label),
+            style = MiuixTheme.textStyles.body2,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.weight(1f)
+        )
+        if (onAdd != null) {
+            IconButton(onClick = onAdd, modifier = Modifier.size(48.dp).glassInlineControl()) {
+                Icon(
+                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
+                    contentDescription = stringResource(R.string.automation_add_to_branch, stringResource(label))
+                )
             }
         }
     }
@@ -3044,20 +3075,15 @@ private fun ParameterEditor(
                         val selected = option == param.value
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(
-                                    if (selected) MiuixTheme.colorScheme.primary
-                                    else MiuixTheme.colorScheme.secondaryContainer
-                                )
-                                .clickable { onChange(param.copy(value = option)) }
+                                .glassInlineControl(selected)
+                                .selectable(selected = selected, onClick = { onChange(param.copy(value = option)) })
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = option.localizedAutomationChoice(context),
                                 style = MiuixTheme.textStyles.body2,
-                                color = if (selected) MiuixTheme.colorScheme.onPrimary
-                                    else MiuixTheme.colorScheme.onSurface
+                                color = MiuixTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -3236,15 +3262,14 @@ private fun TimeTriggerEditor(
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFFDBEBFC))
+                .glassInlineControl()
                 .clickable(onClick = onPick)
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "$label  ${timeLabel(value)}",
-                color = Color(0xFF0A84FF),
+                color = MiuixTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Medium,
                 style = MiuixTheme.textStyles.body1
             )
@@ -3257,13 +3282,6 @@ private fun TimeTriggerEditor(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            AutomationBlockIcon(
-                type = block.type,
-                backgroundTint = block.iconColor,
-                modifier = Modifier.size(36.dp),
-                iconSize = 23.dp
-            )
-            Spacer(modifier = Modifier.width(10.dp))
             TimeChip(
                 label = stringResource(R.string.start),
                 value = start?.value ?: "",
@@ -3271,13 +3289,7 @@ private fun TimeTriggerEditor(
             )
             Spacer(modifier = Modifier.weight(1f))
             // 展开/收起按钮
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f))
-                    .clickable { expanded = !expanded }
-            )
+            BlockOptionsButton(expanded = expanded, onClick = { expanded = !expanded })
         }
 
         // 展开后才显示重复选项
@@ -3297,20 +3309,15 @@ private fun TimeTriggerEditor(
                     val selected = option == repeat.value
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (selected) MiuixTheme.colorScheme.primary
-                                else MiuixTheme.colorScheme.secondaryContainer
-                            )
-                            .clickable { updateParam(repeat.copy(value = option)) }
+                            .glassInlineControl(selected)
+                            .selectable(selected = selected, onClick = { updateParam(repeat.copy(value = option)) })
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = option.localizedAutomationChoice(context),
                             style = MiuixTheme.textStyles.body2,
-                            color = if (selected) MiuixTheme.colorScheme.onPrimary
-                            else MiuixTheme.colorScheme.onSurface
+                            color = MiuixTheme.colorScheme.onSurface
                         )
                     }
                 }
