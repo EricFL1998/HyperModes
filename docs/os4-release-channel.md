@@ -28,24 +28,10 @@
 3. 严禁使用纯数字 tag（3.0、3.0.1 等）发布 OS4 版本，否则旧版 2.x
    用户会收到升级提示并可能装坏 OS3 设备。
 
-发布命令示例（不带 --prerelease）：
+推送 `os4-*` 标签后，Build OS4 release APKs 工作流会构建和测试 APK，并上传构建产物。发布用于升级的 APK 时请使用与已安装版本兼容的签名。CI 生成的调试 APK 使用临时调试签名。
 
-    gh release create os4-3.0-beta2 HyperModes-*.apk --target os4 ...
+发布 OS4 版本时，GitHub Release 应保持 `latest=false`，使用 `/releases/latest` 的旧版更新器可继续使用 OS3 渠道。OS4 更新器从发布列表中筛选 `os4-` 版本。
 
-## 双重保险说明
+    gh release create "$os4_tag" "$signed_apk" --latest=false
 
-即使 GitHub 的 releases/latest 之后指向了 os4 正式版（当前仍指向
-2.3.1），旧版本解析 "os4-3.0-*" 也会得到全 0 数组，判定不是新版本，
-依旧不会弹更新框。tag 前缀是唯一且必须的防线，发布时务必遵守。
-
-## 验证方法
-
-发布后用任意 2.x 版本号模拟旧更新检测：
-
-    python -c "print('os4-3.0-beta1'.split('.')[0].isdigit())"  # 必须输出 False
-
-以及确认 releases/latest 当前指向：
-
-    curl -s https://api.github.com/repos/EricFL1998/HyperModes/releases/latest | grep tag_name
-
-当前应返回 2.3.1。
+发布后核对 APK 资产，并确认 GitHub 的最新发布仍指向 OS3 渠道。
