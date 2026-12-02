@@ -45,7 +45,7 @@ class ProtocolTest {
     @Test
     fun `Polaris geofence event action constant is correctly namespaced`() {
         assertEquals(
-            "com.banana.hypermodes.POLARIS_GEOFENCE_EVENT",
+            "${Protocol.MODULE_PACKAGE}.POLARIS_GEOFENCE_EVENT",
             Protocol.ACTION_POLARIS_GEOFENCE_EVENT
         )
     }

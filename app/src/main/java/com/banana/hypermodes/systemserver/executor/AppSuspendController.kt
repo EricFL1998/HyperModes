@@ -1,5 +1,6 @@
 package com.banana.hypermodes.systemserver.executor
 
+import com.banana.hypermodes.protocol.Protocol
 import android.content.Context
 import android.os.IBinder
 import android.util.Log
@@ -68,7 +69,7 @@ class AppSuspendController(
                 null,
                 null,
                 0,
-                MODULE_PACKAGE,
+                Protocol.MODULE_PACKAGE,
                 0,
                 0
             )
@@ -107,7 +108,7 @@ class AppSuspendController(
                 null,
                 null,
                 0,
-                MODULE_PACKAGE,
+                Protocol.MODULE_PACKAGE,
                 0,
                 0
             )
@@ -161,6 +162,5 @@ class AppSuspendController(
 
     companion object {
         private const val TAG = "AppSuspendController"
-        private const val MODULE_PACKAGE = "com.banana.hypermodes"
     }
 }

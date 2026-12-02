@@ -13,13 +13,13 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.banana.hypermodes"
+        applicationId = "io.github.ericfl1998.hypermodes"
         // OS4 line only: Android 17 / HyperOS 4. minSdk 37 makes the platform
         // reject installation on OS3 (Android 16 and older) devices.
         minSdk = 37
         targetSdk = 37
-        versionCode = 20
-        versionName = "4.0.0"
+        versionCode = 21
+        versionName = "4.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

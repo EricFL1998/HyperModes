@@ -154,12 +154,7 @@ fun HyperModesApp() {
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        val currentVersion = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0"
-        } catch (e: Exception) {
-            "1.0"
-        }
-        val info = UpdateManager.fetchIfNewer(currentVersion)
+        val info = UpdateManager.fetchIfNewer()
         if (info != null) {
             updateInfo = info
             showUpdateDialog = true

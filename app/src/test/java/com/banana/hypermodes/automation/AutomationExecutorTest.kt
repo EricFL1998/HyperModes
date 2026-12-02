@@ -349,6 +349,6 @@ class AutomationExecutorTest {
     )
 
     companion object {
-        private const val AUTHORITY = "com.banana.hypermodes.provider.automation-intent"
+        private const val AUTHORITY = AutomationIntentDispatch.AUTHORITY
     }
 }

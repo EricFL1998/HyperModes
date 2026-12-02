@@ -1,5 +1,7 @@
 package com.banana.hypermodes.systemserver.geofence
 
+import com.banana.hypermodes.protocol.Protocol
+
 /**
  * Pure Polaris contract constants and types for geofence integration.
  * All values match the device Polaris service contract.
@@ -8,7 +10,7 @@ internal object PolarisContract {
     const val SERVICE_PACKAGE = "com.xiaomi.gnss.polaris"
     const val SERVICE_CLASS = "com.xiaomi.gnss.polaris.PolarisService"
     const val CLIENT_PACKAGE = "android"
-    const val CALLBACK_PACKAGE = "com.banana.hypermodes"
+    const val CALLBACK_PACKAGE = Protocol.MODULE_PACKAGE
     const val FENCE_PREFIX = "hypermodes_"
     const val EXTRA_FENCE_ID = "context-data"
     const val EXTRA_EVENT = "transition-event"

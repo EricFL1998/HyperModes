@@ -1,11 +1,13 @@
 package com.banana.hypermodes.proxy
 
+import com.banana.hypermodes.protocol.Protocol
+
 /**
  * Contract for Polaris Proxy ContentProvider.
  * Defines methods and parameters for cross-process communication.
  */
 object PolarisProxyContract {
-    const val AUTHORITY = "com.banana.hypermodes.provider.polaris"
+    const val AUTHORITY = "${Protocol.MODULE_PACKAGE}.provider.polaris"
 
     // Methods
     const val METHOD_INIT = "init"

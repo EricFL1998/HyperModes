@@ -1,5 +1,9 @@
 # OS4 发布渠道策略
 
+HyperModes 4.0.1 起使用 LSPosed 模块仓库 `Xposed-Modules-Repo/io.github.ericfl1998.hypermodes`。模块仓库标签采用 `[versionCode]-[versionName]`，例如 `21-4.0.1`，并附带签名 APK。新版的内置更新检查从该仓库读取。
+
+下文说明旧包 `com.banana.hypermodes` 在源码仓库的发布规则。
+
 ## 背景
 
 旧版本（2.x）内置的升级检测在 App 启动时请求：

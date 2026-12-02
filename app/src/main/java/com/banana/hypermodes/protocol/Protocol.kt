@@ -1,12 +1,15 @@
 package com.banana.hypermodes.protocol
 
+import com.banana.hypermodes.BuildConfig
+
 /**
  * Wire protocol shared by the manager UI (our process) and the LSPosed hook
  * (running inside com.android.deskclock). Pure constants + day-bitmask math;
  * no Android imports so it stays unit-testable on the JVM.
  */
 object Protocol {
-    const val MODULE_PACKAGE = "com.banana.hypermodes"
+    const val MODULE_PACKAGE = BuildConfig.APPLICATION_ID
+    const val LEGACY_MODULE_PACKAGE = "com.banana.hypermodes"
     const val TARGET_PACKAGE = "com.android.deskclock"
     const val DESKCLOCK_PACKAGE = "com.android.deskclock"
     const val SETTINGS_PACKAGE = "com.android.settings"
@@ -14,38 +17,38 @@ object Protocol {
     const val FRAMEWORK_PACKAGE = "android"
 
     /** Signature-level permission guarding the command receiver in DeskClock. */
-    const val PERMISSION_CONTROL = "com.banana.hypermodes.permission.CONTROL"
+    const val PERMISSION_CONTROL = "$MODULE_PACKAGE.permission.CONTROL"
 
     // App -> hook
-    const val ACTION_APPLY_SCHEDULE = "com.banana.hypermodes.APPLY_SCHEDULE"
-    const val ACTION_START_BEDTIME = "com.banana.hypermodes.START_BEDTIME"
-    const val ACTION_STOP_BEDTIME = "com.banana.hypermodes.STOP_BEDTIME"
-    const val ACTION_QUERY_STATE = "com.banana.hypermodes.QUERY_STATE"
-    const val ACTION_QUERY_SCHEDULE = "com.banana.hypermodes.QUERY_SCHEDULE"
-    const val ACTION_SHOW_SLEEP_NOTIFICATION = "com.banana.hypermodes.SHOW_SLEEP_NOTIFICATION"
-    const val ACTION_ENABLE_WAKE_ALARM = "com.banana.hypermodes.ENABLE_WAKE_ALARM"
-    const val ACTION_DISABLE_WAKE_ALARM = "com.banana.hypermodes.DISABLE_WAKE_ALARM"
-    const val ACTION_SKIP_WAKE_ALARM_ONCE = "com.banana.hypermodes.SKIP_WAKE_ALARM_ONCE"
-    const val ACTION_SET_SLEEP_REMINDER = "com.banana.hypermodes.SET_SLEEP_REMINDER"
+    const val ACTION_APPLY_SCHEDULE = "$MODULE_PACKAGE.APPLY_SCHEDULE"
+    const val ACTION_START_BEDTIME = "$MODULE_PACKAGE.START_BEDTIME"
+    const val ACTION_STOP_BEDTIME = "$MODULE_PACKAGE.STOP_BEDTIME"
+    const val ACTION_QUERY_STATE = "$MODULE_PACKAGE.QUERY_STATE"
+    const val ACTION_QUERY_SCHEDULE = "$MODULE_PACKAGE.QUERY_SCHEDULE"
+    const val ACTION_SHOW_SLEEP_NOTIFICATION = "$MODULE_PACKAGE.SHOW_SLEEP_NOTIFICATION"
+    const val ACTION_ENABLE_WAKE_ALARM = "$MODULE_PACKAGE.ENABLE_WAKE_ALARM"
+    const val ACTION_DISABLE_WAKE_ALARM = "$MODULE_PACKAGE.DISABLE_WAKE_ALARM"
+    const val ACTION_SKIP_WAKE_ALARM_ONCE = "$MODULE_PACKAGE.SKIP_WAKE_ALARM_ONCE"
+    const val ACTION_SET_SLEEP_REMINDER = "$MODULE_PACKAGE.SET_SLEEP_REMINDER"
     /** Exit the live bedtime session WITHOUT touching the wake alarm schedule
      * (manual turn-off outside the sleep window). */
-    const val ACTION_EXIT_BEDTIME = "com.banana.hypermodes.EXIT_BEDTIME"
-    const val ACTION_DISABLE_BEDTIME = "com.banana.hypermodes.DISABLE_BEDTIME"
+    const val ACTION_EXIT_BEDTIME = "$MODULE_PACKAGE.EXIT_BEDTIME"
+    const val ACTION_DISABLE_BEDTIME = "$MODULE_PACKAGE.DISABLE_BEDTIME"
 
     // Engine (own process, manifest receivers)
-    const val ACTION_RESCHEDULE = "com.banana.hypermodes.RESCHEDULE"
-    const val ACTION_ALARM_TRIGGER = "com.banana.hypermodes.ALARM_TRIGGER"
+    const val ACTION_RESCHEDULE = "$MODULE_PACKAGE.RESCHEDULE"
+    const val ACTION_ALARM_TRIGGER = "$MODULE_PACKAGE.ALARM_TRIGGER"
     /** Engine -> UI: a mode was activated/deactivated by the engine. */
-    const val ACTION_MODE_STATE = "com.banana.hypermodes.MODE_STATE"
+    const val ACTION_MODE_STATE = "$MODULE_PACKAGE.MODE_STATE"
 
     // App -> system_server hook (SystemModeHook bridge)
-    const val ACTION_SET_PACKAGES_SUSPENDED = "com.banana.hypermodes.SET_PACKAGES_SUSPENDED"
-    const val ACTION_SET_CHANNELS_BYPASS_DND = "com.banana.hypermodes.SET_CHANNELS_BYPASS_DND"
+    const val ACTION_SET_PACKAGES_SUSPENDED = "$MODULE_PACKAGE.SET_PACKAGES_SUSPENDED"
+    const val ACTION_SET_CHANNELS_BYPASS_DND = "$MODULE_PACKAGE.SET_CHANNELS_BYPASS_DND"
     /** App -> system_server: 开关个人热点（system_server 内用系统 API flip switch）。 */
-    const val ACTION_SET_HOTSPOT_ENABLED = "com.banana.hypermodes.SET_HOTSPOT_ENABLED"
+    const val ACTION_SET_HOTSPOT_ENABLED = "$MODULE_PACKAGE.SET_HOTSPOT_ENABLED"
     /** App -> system_server: 通用特权操作（写 Settings / 飞行模式 / 手电筒 / SIM 等）。
      *  所有自动化里需要系统级权限的操作统一走这个 action，不再用 root shell 兜底。 */
-    const val ACTION_SYSTEM_OP = "com.banana.hypermodes.SYSTEM_OP"
+    const val ACTION_SYSTEM_OP = "$MODULE_PACKAGE.SYSTEM_OP"
     const val EXTRA_OP = "op"
 
     // ACTION_SYSTEM_OP 的操作码
@@ -66,27 +69,27 @@ object Protocol {
     /** Ask system_server for the saved (configured) WiFi SSID list; the result
      *  comes back on the ResultReceiver in EXTRA_RESULT_RECEIVER. Apps lost
      *  WifiManager.getConfiguredNetworks() in Android 10 — system_server hasn't. */
-    const val ACTION_GET_CONFIGURED_WIFI = "com.banana.hypermodes.GET_CONFIGURED_WIFI"
+    const val ACTION_GET_CONFIGURED_WIFI = "$MODULE_PACKAGE.GET_CONFIGURED_WIFI"
     /** Probe Xiaomi Polaris geofencing capability. Returns structured result via
      *  ResultReceiver indicating whether Polaris service is available and allows
      *  non-SecurityCenter callers. Fail-closed gate before location trigger UI. */
-    const val ACTION_PROBE_POLARIS = "com.banana.hypermodes.PROBE_POLARIS"
+    const val ACTION_PROBE_POLARIS = "$MODULE_PACKAGE.PROBE_POLARIS"
     /** App -> system_server: capture the current lock-screen style JSON + wallpaper
      *  files into a snapshot dir readable by the App, and return paths/values via
      *  the ResultReceiver in EXTRA_RESULT_RECEIVER. Used after the user edits
      *  wallpaper in the official ThemeManager UI so HyperModes can store the set. */
     const val ACTION_CAPTURE_WALLPAPER_SNAPSHOT =
-        "com.banana.hypermodes.CAPTURE_WALLPAPER_SNAPSHOT"
+        "$MODULE_PACKAGE.CAPTURE_WALLPAPER_SNAPSHOT"
     /** App -> system_server: 把模式已保存的单个壁纸子项（锁屏/桌面）写入系统，
      *  让官方编辑器从保存的样式开始编辑（而不是每次从当前系统样式开始）。 */
     const val ACTION_PREPARE_WALLPAPER_EDIT =
-        "com.banana.hypermodes.PREPARE_WALLPAPER_EDIT"
-    const val ACTION_RESTORE_WALLPAPER_EDIT = "com.banana.hypermodes.RESTORE_WALLPAPER_EDIT"
-    const val ACTION_PRUNE_WALLPAPER_SNAPSHOTS = "com.banana.hypermodes.PRUNE_WALLPAPER_SNAPSHOTS"
+        "$MODULE_PACKAGE.PREPARE_WALLPAPER_EDIT"
+    const val ACTION_RESTORE_WALLPAPER_EDIT = "$MODULE_PACKAGE.RESTORE_WALLPAPER_EDIT"
+    const val ACTION_PRUNE_WALLPAPER_SNAPSHOTS = "$MODULE_PACKAGE.PRUNE_WALLPAPER_SNAPSHOTS"
 
     // System_server -> Engine: Polaris geofence event (internal authenticated broadcast)
     const val ACTION_POLARIS_GEOFENCE_EVENT =
-        "com.banana.hypermodes.POLARIS_GEOFENCE_EVENT"
+        "$MODULE_PACKAGE.POLARIS_GEOFENCE_EVENT"
     const val EXTRA_POLARIS_FENCE_ID = "polarisFenceId"
     const val EXTRA_POLARIS_EVENT = "polarisEvent"
 
@@ -131,14 +134,14 @@ object Protocol {
     const val EXTRA_WALLPAPER_KEEP_PATHS = "wallpaperKeepPaths"
     /** 预置编辑时指定子项：1 桌面 / 2 锁屏（对应 WallpaperItem.which）。 */
     const val EXTRA_WHICH = "which"
-    const val ACTION_RESULT = "com.banana.hypermodes.RESULT"
+    const val ACTION_RESULT = "$MODULE_PACKAGE.RESULT"
     /** Unsolicited push: official bedtime activated/deactivated inside DeskClock
      * (scheduled sleep/wake alarms or the Clock app's own toggle). */
-    const val ACTION_BEDTIME_ACTIVE = "com.banana.hypermodes.BEDTIME_ACTIVE"
+    const val ACTION_BEDTIME_ACTIVE = "$MODULE_PACKAGE.BEDTIME_ACTIVE"
     /** DeskClock 普通闹钟响铃时广播，供自动化「闹钟触发」监听。 */
-    const val ACTION_ALARM_RINGING = "com.banana.hypermodes.ALARM_RINGING"
+    const val ACTION_ALARM_RINGING = "$MODULE_PACKAGE.ALARM_RINGING"
     /** App 进程扫到 NFC 标签后广播，供自动化「NFC 标签触发」监听。 */
-    const val ACTION_NFC_TAG = "com.banana.hypermodes.NFC_TAG"
+    const val ACTION_NFC_TAG = "$MODULE_PACKAGE.NFC_TAG"
     /** ACTION_NFC_TAG 上携带的标签 ID（十六进制字符串；未知/无 NDEF 时可为空）。 */
     const val EXTRA_NFC_TAG_ID = "nfcTagId"
 

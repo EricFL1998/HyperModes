@@ -1,5 +1,6 @@
 package com.banana.hypermodes.data
 
+import com.banana.hypermodes.protocol.Protocol
 import android.content.Context
 import android.os.Bundle
 import android.provider.Settings
@@ -13,7 +14,7 @@ enum class ModeConfigWriteResult { WRITTEN, CONFLICT, FAILED }
 
 internal object ModeConfigSettings {
     const val KEY = "pixel_routines_full_config"
-    const val METHOD = "com.banana.hypermodes.COMPARE_AND_SET_MODE_CONFIG"
+    const val METHOD = "${Protocol.MODULE_PACKAGE}.COMPARE_AND_SET_MODE_CONFIG"
     private const val EXPECTED = "expected"
     private const val REPLACEMENT = "replacement"
     private const val RESULT = "result"

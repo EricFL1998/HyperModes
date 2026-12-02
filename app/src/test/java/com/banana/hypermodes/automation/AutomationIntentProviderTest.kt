@@ -83,6 +83,6 @@ class AutomationIntentProviderTest {
     private fun target(packageName: String) = Bundle().apply { putString("target_package", packageName) }
 
     companion object {
-        private const val AUTHORITY = "com.banana.hypermodes.provider.automation-intent"
+        private const val AUTHORITY = AutomationIntentDispatch.AUTHORITY
     }
 }

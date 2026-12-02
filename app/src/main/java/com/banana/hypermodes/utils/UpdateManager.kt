@@ -1,6 +1,8 @@
 package com.banana.hypermodes.utils
 
 import android.util.Log
+import com.banana.hypermodes.BuildConfig
+import com.banana.hypermodes.protocol.Protocol
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -18,16 +20,16 @@ data class UpdateInfo(
 
 object UpdateManager {
     private const val TAG = "UpdateManager"
-    private const val REPOSITORY = "EricFL1998/HyperModes"
+    private const val REPOSITORY = "Xposed-Modules-Repo/${Protocol.MODULE_PACKAGE}"
     private const val GITHUB_API_URL = "https://api.github.com/repos/$REPOSITORY/releases?per_page=100"
     private const val RELEASE_URL = "https://github.com/$REPOSITORY/releases"
-    private const val OS4_PREFIX = "os4-"
 
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient()
+    private val releaseTag = Regex("([1-9][0-9]*)-([0-9][A-Za-z0-9.-]*)")
     private val apkName = Regex("[A-Za-z0-9._-]+\\.apk", RegexOption.IGNORE_CASE)
 
-    suspend fun fetchIfNewer(currentVersion: String): UpdateInfo? = withContext(Dispatchers.IO) {
+    suspend fun fetchIfNewer(): UpdateInfo? = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(GITHUB_API_URL)
             .header("Accept", "application/vnd.github+json")
@@ -37,7 +39,7 @@ object UpdateManager {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
                 val body = response.body?.string() ?: return@withContext null
-                selectUpdate(body, currentVersion)
+                selectUpdate(body, BuildConfig.VERSION_CODE)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to fetch update", e)
@@ -45,31 +47,24 @@ object UpdateManager {
         }
     }
 
-    internal fun selectUpdate(body: String, currentVersion: String): UpdateInfo? {
-        val current = Version.parse(currentVersion) ?: return null
-        val newest = json.decodeFromString<List<GitHubRelease>>(body).asSequence()
-            .filter { !it.draft && !it.prerelease && it.tag.startsWith(OS4_PREFIX) }
-            .mapNotNull { release -> Version.parse(release.tag.removePrefix(OS4_PREFIX))?.let { it to release } }
-            .filter { (version, _) -> version > current }
-            .maxByOrNull { (version, _) -> version }
-            ?.second ?: return null
-        val apk = newest.assets.filter { asset ->
-            apkName.matches(asset.name) && !asset.name.contains("unsigned", ignoreCase = true) &&
-                !asset.name.startsWith("IntentCatcher-", ignoreCase = true) &&
-                asset.downloadUrl == "$RELEASE_URL/download/${newest.tag}/${asset.name}"
-        }.maxByOrNull { !it.name.endsWith("-debug.apk", ignoreCase = true) }
-        return UpdateInfo(
-            tag = newest.tag.removePrefix(OS4_PREFIX),
-            url = apk?.downloadUrl ?: "$RELEASE_URL/tag/${newest.tag}",
-            changelog = newest.body.orEmpty()
-        )
-    }
-
-    fun isNewer(remote: String, current: String): Boolean {
-        val remoteVersion = Version.parse(remote.removePrefix(OS4_PREFIX)) ?: return false
-        val currentVersion = Version.parse(current) ?: return false
-        return remoteVersion > currentVersion
-    }
+    internal fun selectUpdate(body: String, currentVersionCode: Int): UpdateInfo? =
+        json.decodeFromString<List<GitHubRelease>>(body).asSequence()
+            .filter { !it.draft && !it.prerelease }
+            .mapNotNull { release ->
+                val (versionCodeText, versionName) = releaseTag.matchEntire(release.tag)?.destructured
+                    ?: return@mapNotNull null
+                val versionCode = versionCodeText.toIntOrNull() ?: return@mapNotNull null
+                if (versionCode <= currentVersionCode) return@mapNotNull null
+                val apk = release.assets.firstOrNull { asset ->
+                    apkName.matches(asset.name) &&
+                        !asset.name.contains("unsigned", ignoreCase = true) &&
+                        !asset.name.endsWith("-debug.apk", ignoreCase = true) &&
+                        asset.downloadUrl == "$RELEASE_URL/download/${release.tag}/${asset.name}"
+                } ?: return@mapNotNull null
+                versionCode to UpdateInfo(versionName, apk.downloadUrl, release.body.orEmpty())
+            }
+            .maxByOrNull { (versionCode, _) -> versionCode }
+            ?.second
 
     @Serializable
     private data class GitHubRelease(
@@ -86,23 +81,4 @@ object UpdateManager {
         @SerialName("browser_download_url") val downloadUrl: String
     )
 
-    private data class Version(val major: Int, val minor: Int, val patch: Int, val beta: Int?) : Comparable<Version> {
-        override fun compareTo(other: Version): Int = compareValuesBy(
-            this, other, Version::major, Version::minor, Version::patch, { it.beta == null }, Version::beta
-        )
-
-        companion object {
-            private val format = Regex("([0-9]+)\\.([0-9]+)(?:\\.([0-9]+))?(?:-beta([0-9]+))?")
-
-            fun parse(value: String): Version? {
-                val (major, minor, patch, beta) = format.matchEntire(value)?.destructured ?: return null
-                return Version(
-                    major.toIntOrNull() ?: return null,
-                    minor.toIntOrNull() ?: return null,
-                    patch.ifEmpty { "0" }.toIntOrNull() ?: return null,
-                    if (beta.isEmpty()) null else beta.toIntOrNull() ?: return null
-                )
-            }
-        }
-    }
 }

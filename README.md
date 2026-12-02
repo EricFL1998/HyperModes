@@ -28,6 +28,8 @@ HyperModes 的核心逻辑运行在 `system_server` 进程中。App 本身仅作
 
 ## 安装与使用
 
+HyperModes 4.0.1 起从 [LSPosed 模块仓库](https://github.com/Xposed-Modules-Repo/io.github.ericfl1998.hypermodes/releases) 发布。模块包名为 `io.github.ericfl1998.hypermodes`。从旧包迁移时，先备份需要保留的数据，在旧版关闭正在运行的模式并停用旧模块，再在 LSPosed 中启用新版和重新勾选作用域。
+
 1. 安装 APK。
 2. 在 LSPosed 中激活模块。
 3. 重启系统以使 Hook 生效。

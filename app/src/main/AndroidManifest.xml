@@ -5,9 +5,9 @@
     <!-- Guards the command receiver inside DeskClock; only apps signed with
          our certificate (i.e. this app itself) can trigger it. -->
     <permission
-        android:name="com.banana.hypermodes.permission.CONTROL"
+        android:name="${applicationId}.permission.CONTROL"
         android:protectionLevel="signature" />
-    <uses-permission android:name="com.banana.hypermodes.permission.CONTROL" />
+    <uses-permission android:name="${applicationId}.permission.CONTROL" />
 
     <!-- Update check against the GitHub releases API -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -121,7 +121,7 @@
         <!-- Polaris proxy ContentProvider - allows system_server to manage Polaris in app process -->
         <provider
             android:name=".proxy.PolarisProxyProvider"
-            android:authorities="com.banana.hypermodes.provider.polaris"
+            android:authorities="${applicationId}.provider.polaris"
             android:exported="true"
             android:directBootAware="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS" />
@@ -129,7 +129,7 @@
         <!-- Delivers custom automation broadcasts under the app UID. -->
         <provider
             android:name=".automation.AutomationIntentProvider"
-            android:authorities="com.banana.hypermodes.provider.automation-intent"
+            android:authorities="${applicationId}.provider.automation-intent"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS" />
 

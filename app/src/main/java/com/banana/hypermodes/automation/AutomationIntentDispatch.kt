@@ -49,5 +49,6 @@ internal object AutomationIntentDispatch {
         action.isNotBlank() &&
             // HyperModes internal broadcasts have their own authenticated, typed callers.
             !action.startsWith("${Protocol.MODULE_PACKAGE}.") &&
+            !action.startsWith("${Protocol.LEGACY_MODULE_PACKAGE}.") &&
             (packageName.isEmpty() || isValidIntentPackageName(packageName))
 }
