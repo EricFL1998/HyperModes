@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.os.IBinder
@@ -93,7 +94,7 @@ class SystemModeHook(private val module: XposedModule) {
 
                         clearStoppedState(context)
                         registerBridge(context)
-                        registerPackageLifecycleReceiver(context)
+                        registerPackageLifecycleReceiver(context, classLoader)
                         initRoutineCoreEngine(context, classLoader)
                     } catch (t: Throwable) {
                         log("bridge registration failed: $t")
@@ -141,12 +142,25 @@ class SystemModeHook(private val module: XposedModule) {
             log("RoutineCoreEngine initialization failed: $t")
         }
 
-        // 零进程自动化触发引擎：应用被杀后触发依然生效
+        startAutomationEngine(context, classLoader)
+    }
+
+    private fun startAutomationEngine(context: Context, classLoader: ClassLoader) {
+        if (automationEngine != null) return
+        var engine: SystemAutomationEngine? = null
         try {
-            automationEngine = SystemAutomationEngine(context, classLoader)
-            automationEngine?.init()
+            context.packageManager.getApplicationInfo(
+                Protocol.MODULE_PACKAGE,
+                PackageManager.ApplicationInfoFlags.of(0)
+            )
+            engine = SystemAutomationEngine(context, classLoader)
+            engine.init()
+            automationEngine = engine
             log("SystemAutomationEngine initialized")
+        } catch (_: PackageManager.NameNotFoundException) {
+            log("SystemAutomationEngine skipped: module package is absent")
         } catch (t: Throwable) {
+            engine?.shutdown()
             log("SystemAutomationEngine initialization failed: $t")
         }
     }
@@ -278,15 +292,17 @@ class SystemModeHook(private val module: XposedModule) {
             return
         }
         val ssids = try {
-            val wifi = context.applicationContext
-                .getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val wifi = (context.applicationContext ?: context).getSystemService(WifiManager::class.java)
             @Suppress("DEPRECATION")
-            wifi.configuredNetworks
+            wifi?.configuredNetworks
                 ?.mapNotNull { it.SSID?.removeSurrounding("\"") }
                 ?.filter { it.isNotEmpty() && it != "<unknown ssid>" }
                 ?.distinct()
                 ?.sorted()
                 ?: emptyList()
+        } catch (e: SecurityException) {
+            log("getConfiguredNetworks denied: ${e.message}")
+            emptyList()
         } catch (t: Throwable) {
             log("getConfiguredNetworks failed: ${t.message}")
             emptyList()
@@ -794,7 +810,7 @@ class SystemModeHook(private val module: XposedModule) {
         }
     }
 
-    private fun registerPackageLifecycleReceiver(context: Context) {
+    private fun registerPackageLifecycleReceiver(context: Context, classLoader: ClassLoader) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val action = PackageLifecyclePolicy.classify(
@@ -808,6 +824,8 @@ class SystemModeHook(private val module: XposedModule) {
                     PackageLifecyclePolicy.Action.REMOVE -> {
                         log("Package removal detected, shutting down engine")
                         engine.shutdownForPackageRemoval()
+                        automationEngine?.shutdown()
+                        automationEngine = null
                     }
                     PackageLifecyclePolicy.Action.REPLACEMENT_STARTED -> {
                         log("Package replacement started")
@@ -818,6 +836,7 @@ class SystemModeHook(private val module: XposedModule) {
                         engine.setLifecycleState(RoutineCoreEngine.LifecycleState.RUNNING)
                         // An update may declare new runtime permissions — re-grant.
                         permissionHook?.grantRuntimePermissions()
+                        startAutomationEngine(context, classLoader)
                     }
                     PackageLifecyclePolicy.Action.INSTALL -> {
                         log("Fresh installation detected, resetting engine to RUNNING")
@@ -826,6 +845,7 @@ class SystemModeHook(private val module: XposedModule) {
                         // A fresh install starts with every runtime permission
                         // denied — grant them without waiting for a reboot.
                         permissionHook?.grantRuntimePermissions()
+                        startAutomationEngine(context, classLoader)
                     }
                     else -> {}
                 }

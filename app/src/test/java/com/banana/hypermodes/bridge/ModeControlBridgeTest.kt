@@ -1,0 +1,62 @@
+package com.banana.hypermodes.bridge
+
+import android.content.Context
+import android.provider.Settings
+import com.banana.hypermodes.data.DefaultModes
+import com.banana.hypermodes.data.ModeStore
+import com.banana.hypermodes.systemserver.config.ConfigParser
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [37])
+class ModeControlBridgeTest {
+    private val context: Context = RuntimeEnvironment.getApplication()
+
+    @Test
+    fun `deactivating a different mode preserves the active mode`() {
+        ModeStore.save(context, DefaultModes.get())
+        ModeControlBridge.activateMode(context, "bedtime")
+
+        ModeControlBridge.deactivateMode(context, "dnd")
+
+        assertEquals("bedtime", ModeStore.getCurrentActiveModeId(context))
+    }
+
+    @Test
+    fun `activating an unknown mode keeps the current mode`() {
+        ModeStore.save(context, DefaultModes.get())
+        ModeControlBridge.activateMode(context, "dnd")
+
+        ModeControlBridge.activateMode(context, "missing")
+
+        assertEquals("dnd", ModeStore.getCurrentActiveModeId(context))
+    }
+
+    @Test
+    fun `first activation persists the builtin modes together with the active id`() {
+        ModeControlBridge.activateMode(context, "dnd")
+
+        val stored = Settings.Global.getString(context.contentResolver, ModeStore.CONFIG_KEY)
+        val config = ConfigParser.parseConfig(stored)
+        assertEquals("dnd", config.activeModeId)
+        assertEquals(ModeStore.BUILT_IN_IDS, config.modes.map { it.id })
+    }
+
+    @Test
+    fun `deactivating the current mode preserves the last mode`() {
+        ModeStore.save(context, DefaultModes.get())
+        ModeControlBridge.activateMode(context, "bedtime")
+
+        ModeControlBridge.deactivateMode(context, "bedtime")
+
+        val stored = Settings.Global.getString(context.contentResolver, ModeStore.CONFIG_KEY)
+        val config = ConfigParser.parseConfig(stored)
+        assertEquals(null, config.activeModeId)
+        assertEquals("bedtime", config.lastModeId)
+    }
+}

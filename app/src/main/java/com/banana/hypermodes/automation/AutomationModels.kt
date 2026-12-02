@@ -9,6 +9,8 @@ import java.util.UUID
  * 每个类型的 [id] 与 [AutomationCatalog] 中的操作 id 一一对应。
  */
 sealed class BlockType(val id: String) {
+    data class Unsupported(val typeId: String) : BlockType(typeId)
+
     // ==================== 触发条件 ====================
     data object TriggerTime : BlockType("trigger_time")
     data object TriggerWifi : BlockType("trigger_wifi")
@@ -224,7 +226,7 @@ data class AutomationBlock(
 fun AutomationAction.toAutomationBlock(): AutomationBlock {
     val type = if (intentPackage != null && intentTrigger) BlockType.TriggerIntent
     else if (intentPackage != null) BlockType.SendIntent
-    else BlockType.fromId(id) ?: BlockType.OpenApp
+    else BlockType.fromId(id) ?: BlockType.Unsupported(id)
     return AutomationBlock(
         id = UUID.randomUUID().toString(),
         type = type,
@@ -246,6 +248,7 @@ fun AutomationAction.toAutomationBlock(): AutomationBlock {
 }
 
 internal fun defaultParametersFor(type: BlockType): List<BlockParameter> = when (type) {
+    is BlockType.Unsupported -> emptyList()
     // ==================== 触发条件 ====================
     is BlockType.TriggerTime -> listOf(
         BlockParameter.StringParam("start", "开始时间 (HH:mm)", ""),

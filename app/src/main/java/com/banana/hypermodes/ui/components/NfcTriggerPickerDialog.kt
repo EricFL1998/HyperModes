@@ -38,6 +38,7 @@ fun NfcTriggerPickerDialog(
         if (!show || !scanning) return@DisposableEffect onDispose {}
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action != Protocol.ACTION_NFC_TAG) return
                 val scanned = intent.getStringExtra(Protocol.EXTRA_NFC_TAG_ID) ?: return
                 if (scanned.isNotBlank()) {
                     tagId = scanned
@@ -48,7 +49,7 @@ fun NfcTriggerPickerDialog(
         context.registerReceiver(
             receiver,
             IntentFilter(Protocol.ACTION_NFC_TAG),
-            Context.RECEIVER_EXPORTED
+            Context.RECEIVER_NOT_EXPORTED
         )
         onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }

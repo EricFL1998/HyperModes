@@ -98,6 +98,13 @@ class AutomationSerializationTest {
     }
 
     @Test
+    fun `unrecognized block types keep their original serialized identifiers`() {
+        val dto = sampleBlock().toDto().copy(typeId = "future_action")
+
+        assertEquals(dto, dto.toBlock().toDto())
+    }
+
+    @Test
     fun `all catalog actions map to block types with default params`() {
         for (entry in AutomationCatalog.entries) {
             val type = BlockType.fromId(entry.id)

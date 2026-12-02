@@ -6,7 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import com.banana.hypermodes.hook.isFromDeskClock
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.systemserver.RoutineCoreEngine
@@ -26,10 +26,7 @@ class BedtimeListener(
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != Protocol.ACTION_BEDTIME_ACTIVE) return
-            // 不校验发送方：getSentFromPackage()/getSentFromUid() 对隐式广播
-            // （DeskClock sendBroadcast 无 setPackage）返回 null/-1，曾导致
-            // 所有合法睡眠信号被误拒、睡眠模式无法启动。该 action 为自定义
-            // 私有动作，直接信任即可。
+            if (!isFromDeskClock(context, getSentFromPackage(), getSentFromUid())) return
             val active = intent.getBooleanExtra(Protocol.EXTRA_IN_SLEEP_MODE, false)
             val reason = intent.getStringExtra(Protocol.EXTRA_BEDTIME_REASON)
             val eventTime = intent.getLongExtra(Protocol.EXTRA_EVENT_TIME, 0L)

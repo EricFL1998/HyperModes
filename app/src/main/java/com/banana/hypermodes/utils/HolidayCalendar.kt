@@ -1,6 +1,7 @@
 package com.banana.hypermodes.utils
 
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
@@ -45,11 +46,13 @@ object HolidayCalendar {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    @Volatile
-    private var table: Map<Int, YearData> = parse(HolidayData.HOLIDAY_JSON)
+    private val builtinTable = parse(HolidayData.HOLIDAY_JSON)
 
     @Volatile
+    private var table = builtinTable
+
     private var cacheLoaded = false
+    private var lastAttemptElapsed: Long? = null
 
     private val refreshExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "hypermodes-holiday").apply { isDaemon = true }
@@ -79,21 +82,26 @@ object HolidayCalendar {
      * 每日最多一次，从官方接口刷新节假日/调休表并缓存到 Settings.Global。
      * 异步执行，失败静默（保留现有表）。
      */
+    @Synchronized
     fun refreshIfStale(context: Context) {
         if (!cacheLoaded) {
             loadCache(context)
         }
-        val appContext = context.applicationContext
-        val resolver = appContext.contentResolver
+        val elapsed = SystemClock.elapsedRealtime()
+        if (lastAttemptElapsed?.let { elapsed - it < REFRESH_INTERVAL_MS } == true) return
+
+        val resolver = context.contentResolver
+        val now = System.currentTimeMillis()
         val lastAttempt = try {
             Settings.Global.getLong(resolver, LAST_REFRESH_KEY, 0L)
         } catch (e: Exception) {
             0L
         }
-        if (System.currentTimeMillis() - lastAttempt < REFRESH_INTERVAL_MS) return
+        if (lastAttempt > 0 && now - lastAttempt in 0 until REFRESH_INTERVAL_MS) return
 
+        lastAttemptElapsed = elapsed
         try {
-            Settings.Global.putLong(resolver, LAST_REFRESH_KEY, System.currentTimeMillis())
+            Settings.Global.putLong(resolver, LAST_REFRESH_KEY, now)
         } catch (_: Exception) {
             // 写失败不影响刷新
         }
@@ -107,7 +115,7 @@ object HolidayCalendar {
                     val body = connection.inputStream.bufferedReader().use { it.readText() }
                     val updated = parse(body)
                     if (updated.isNotEmpty()) {
-                        table = updated
+                        table = builtinTable + updated
                         try {
                             Settings.Global.putString(resolver, CACHE_KEY, body)
                         } catch (_: Exception) {
@@ -126,18 +134,18 @@ object HolidayCalendar {
     }
 
     /** 优先加载 Settings.Global 中缓存的最新官方数据（若有）。 */
-    fun loadCache(context: Context) {
+    private fun loadCache(context: Context) {
+        cacheLoaded = true
         runCatching {
             val cached = Settings.Global.getString(
-                context.applicationContext.contentResolver,
+                context.contentResolver,
                 CACHE_KEY
             ) ?: return
             val updated = parse(cached)
             if (updated.isNotEmpty()) {
-                table = updated
+                table = builtinTable + updated
                 HyperLog.i(TAG, "Loaded cached holiday data")
             }
-            cacheLoaded = true
         }
     }
 

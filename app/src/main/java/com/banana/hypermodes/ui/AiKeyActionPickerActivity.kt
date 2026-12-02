@@ -4,8 +4,8 @@ import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
-import android.app.Activity
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -79,13 +79,13 @@ class AiKeyActionPickerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val press = intent?.getStringExtra(Protocol.AI_KEY_EXTRA_PRESS)
-            ?: Protocol.AI_KEY_PRESS_CLICK
-        val kind = intent?.getStringExtra(Protocol.AI_KEY_EXTRA_KIND) ?: KIND_APP
         if (!isAllowedCaller()) {
             finish()
             return
         }
+        val press = intent?.getStringExtra(Protocol.AI_KEY_EXTRA_PRESS)
+            ?: Protocol.AI_KEY_PRESS_CLICK
+        val kind = intent?.getStringExtra(Protocol.AI_KEY_EXTRA_KIND) ?: KIND_APP
 
         setContent {
             HyperModesTheme {
@@ -131,15 +131,23 @@ class AiKeyActionPickerActivity : ComponentActivity() {
         )
     }
 
-    /** 只允许 HyperOS 设置宿主或本应用拉起，避免第三方 App 改动 AI 键配置。 */
+    /** Use the launch identity shared by the trusted HyperOS settings host. */
     private fun isAllowedCaller(): Boolean {
-        val caller = try {
-            val method = Activity::class.java.getMethod("getLaunchedFromPackage")
-            method.invoke(this) as? String
-        } catch (t: Throwable) {
-            null
-        } ?: return true
-        return caller in ALLOWED_CALLERS
+        val identity = initialCaller
+        val caller = identity.getPackage() ?: return false
+        val uid = identity.uid
+        if (uid < 0 || caller !in ALLOWED_CALLERS) return false
+        if (caller == packageName) return uid == applicationInfo.uid
+
+        return try {
+            val info = packageManager.getApplicationInfo(caller, PackageManager.ApplicationInfoFlags.of(0))
+            val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+            info.uid == uid && (info.flags and systemFlags) != 0
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     private fun currentTarget(press: String): String? {

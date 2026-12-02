@@ -47,6 +47,7 @@ import com.banana.hypermodes.data.ImportedIntentStore
 import com.banana.hypermodes.data.IntentAction
 import com.banana.hypermodes.data.IntentConfig
 import androidx.compose.ui.graphics.Color
+import java.util.UUID
 import kotlinx.serialization.json.Json
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -313,11 +314,13 @@ fun AutomationsScreen(
                         TextButton(
                             text = stringResource(R.string.delete),
                             onClick = {
-                                showDeleteConfirm = false
-                                // 从存储中删除自动化
-                                AutomationStore.delete(context, automation.id)
-                                automations = AutomationStore.load(context)
-                                onRefreshNeeded()
+                                if (AutomationStore.delete(context, automation.id)) {
+                                    showDeleteConfirm = false
+                                    automations = AutomationStore.load(context)
+                                    onRefreshNeeded()
+                                } else {
+                                    Toast.makeText(context, R.string.automation_save_error, Toast.LENGTH_SHORT).show()
+                                }
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary()
@@ -374,11 +377,14 @@ fun AutomationsScreen(
                             text = stringResource(R.string.import_confirmed),
                             onClick = {
                                 pendingImport?.let { config ->
-                                    ImportedIntentStore.save(context, config)
-                                    importedConfigs = ImportedIntentStore.loadAll(context)
+                                    if (ImportedIntentStore.save(context, config)) {
+                                        importedConfigs = ImportedIntentStore.loadAll(context)
+                                        showImportConfirm = false
+                                        pendingImport = null
+                                    } else {
+                                        Toast.makeText(context, R.string.import_error, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
-                                showImportConfirm = false
-                                pendingImport = null
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary()
@@ -429,15 +435,20 @@ fun AutomationsScreen(
                             text = stringResource(R.string.import_confirmed),
                             onClick = {
                                 pendingAutomationImport?.let { automation ->
-                                    AutomationStore.add(context, automation)
+                                    val imported = automation.copy(id = UUID.randomUUID().toString())
+                                    val saved = AutomationStore.add(context, imported)
                                     Toast.makeText(
                                         context,
-                                        R.string.import_automation_success,
+                                        if (saved) R.string.import_automation_success else R.string.import_automation_error,
                                         Toast.LENGTH_SHORT
                                     ).show()
+                                    if (saved) {
+                                        automations = AutomationStore.load(context)
+                                        onRefreshNeeded()
+                                        showAutomationImportConfirm = false
+                                        pendingAutomationImport = null
+                                    }
                                 }
-                                showAutomationImportConfirm = false
-                                pendingAutomationImport = null
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary()
@@ -584,13 +595,12 @@ fun AutomationsScreen(
                                     TextButton(
                                         text = stringResource(R.string.delete),
                                         onClick = {
-                                            ImportedIntentStore.deleteIntent(
-                                                context,
-                                                config.packageName,
-                                                action.name
-                                            )
-                                            importedConfigs = ImportedIntentStore.loadAll(context)
-                                            showIntentDeleteConfirm = false
+                                            if (ImportedIntentStore.deleteIntent(context, config.packageName, action.name)) {
+                                                importedConfigs = ImportedIntentStore.loadAll(context)
+                                                showIntentDeleteConfirm = false
+                                            } else {
+                                                Toast.makeText(context, R.string.intent_save_error, Toast.LENGTH_SHORT).show()
+                                            }
                                         },
                                         modifier = Modifier.weight(1f),
                                         colors = ButtonDefaults.textButtonColorsPrimary()
@@ -637,9 +647,12 @@ fun AutomationsScreen(
                                     TextButton(
                                         text = stringResource(R.string.delete),
                                         onClick = {
-                                            ImportedIntentStore.deleteApp(context, config.packageName)
-                                            importedConfigs = ImportedIntentStore.loadAll(context)
-                                            showAppDeleteConfirm = false
+                                            if (ImportedIntentStore.deleteApp(context, config.packageName)) {
+                                                importedConfigs = ImportedIntentStore.loadAll(context)
+                                                showAppDeleteConfirm = false
+                                            } else {
+                                                Toast.makeText(context, R.string.intent_save_error, Toast.LENGTH_SHORT).show()
+                                            }
                                         },
                                         modifier = Modifier.weight(1f),
                                         colors = ButtonDefaults.textButtonColorsPrimary()

@@ -1,6 +1,7 @@
 package com.banana.hypermodes.hook
 
 import android.app.Application
+import android.app.BroadcastOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -18,10 +19,8 @@ import io.github.libxposed.api.XposedModule
  * and after chain.proceed() the Application's base context is ready.
  * Registers the command receiver, then delegates to BedtimeController.
  *
- * The receiver must be RECEIVER_EXPORTED (senders are other uids: our app and
- * system_server's RoutineCoreEngine). It is intentionally NOT guarded by the
- * signature-level permission — system_server can never hold it, so the guard
- * silently blocked the engine's bedtime commands.
+ * The exported receiver requires the signature-level sender permission.
+ * Android's system UID can also dispatch the engine's bedtime commands.
  */
 class DeskClockHook(private val module: XposedModule) {
 
@@ -628,7 +627,10 @@ class DeskClockHook(private val module: XposedModule) {
                         if (action == ACTION_DESKCLOCK_ALARM_ALERT) {
                             val getThisObjectMethod = (chain as Any).javaClass.getMethod("getThisObject")
                             val service = getThisObjectMethod.invoke(chain) as? Context
-                            service?.sendBroadcast(Intent(Protocol.ACTION_ALARM_RINGING))
+                            service?.let {
+                                sendIdentifiedBroadcast(it, Intent(Protocol.ACTION_ALARM_RINGING)
+                                    .setPackage(Protocol.FRAMEWORK_PACKAGE))
+                            }
                             log("alarm ringing detected: $action")
                         }
                     } catch (t: Throwable) {
@@ -655,7 +657,8 @@ class DeskClockHook(private val module: XposedModule) {
 
     /** Single funnel for all bedtime-state pushes to system_server. */
     private fun sendBedtimeState(context: Context, active: Boolean, reason: String) {
-        context.sendBroadcast(Intent(Protocol.ACTION_BEDTIME_ACTIVE).apply {
+        sendIdentifiedBroadcast(context, Intent(Protocol.ACTION_BEDTIME_ACTIVE).apply {
+            setPackage(Protocol.FRAMEWORK_PACKAGE)
             putExtra(Protocol.EXTRA_IN_SLEEP_MODE, active)
             putExtra(Protocol.EXTRA_BEDTIME_REASON, reason)
             putExtra(Protocol.EXTRA_EVENT_TIME, System.currentTimeMillis())
@@ -724,11 +727,7 @@ class DeskClockHook(private val module: XposedModule) {
         }
         app.registerReceiver(
             receiver, filter,
-            // No broadcastPermission: PERMISSION_CONTROL is signature-level and can
-            // only be held by our own app — system_server (RoutineCoreEngine) could
-            // never pass that check, which silently killed every engine->DeskClock
-            // command. Exported is required since senders are other uids.
-            null, null,
+            Protocol.PERMISSION_CONTROL, null,
             Context.RECEIVER_EXPORTED
         )
         log("command receiver registered in DeskClock")
@@ -803,7 +802,7 @@ class DeskClockHook(private val module: XposedModule) {
         context: Context, results: List<StepResult>, inSleepMode: Boolean,
         schedule: ScheduleInfo, reminderMinutes: Int
     ) {
-        context.sendBroadcast(Intent(Protocol.ACTION_RESULT).apply {
+        sendIdentifiedBroadcast(context, Intent(Protocol.ACTION_RESULT).apply {
             setPackage(Protocol.MODULE_PACKAGE)
             putExtra(Protocol.EXTRA_STEPS, results.map { it.format() }.toTypedArray())
             putExtra(Protocol.EXTRA_IN_SLEEP_MODE, inSleepMode)
@@ -817,6 +816,11 @@ class DeskClockHook(private val module: XposedModule) {
             putExtra(Protocol.EXTRA_REMINDER_MINUTES, reminderMinutes)
             putExtra(Protocol.EXTRA_IS_SKIPPED, schedule.isSkipped)
         })
+    }
+
+    private fun sendIdentifiedBroadcast(context: Context, intent: Intent) {
+        val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+        context.sendBroadcast(intent, null, options.toBundle())
     }
 
     private fun registerPackageLifecycleReceiver(app: Application, classLoader: ClassLoader) {

@@ -1,7 +1,7 @@
 package com.banana.hypermodes.automation
 
 import android.app.NotificationManager
-import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
@@ -10,17 +10,14 @@ import android.content.res.Resources
 import android.location.Location
 import android.location.LocationManager
 import android.media.AudioManager
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
-import android.os.Handler
-import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import androidx.annotation.StringRes
 import com.banana.hypermodes.R
@@ -29,7 +26,10 @@ import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.utils.SunTimes
 import com.banana.hypermodes.utils.HolidayCalendar
 import com.banana.hypermodes.bridge.ModeControlBridge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.DateFormatSymbols
@@ -37,6 +37,7 @@ import java.util.IllegalFormatException
 import java.util.Locale
 import java.util.TimeZone
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
@@ -76,6 +77,25 @@ interface AutomationSystemOps {
     fun setBluetoothEnabled(enabled: Boolean): Boolean
 }
 
+sealed interface AutomationEvent {
+    data class IntentReceived(val action: String) : AutomationEvent
+    data class Screen(val state: String) : AutomationEvent
+    data object Alarm : AutomationEvent
+    data class Nfc(val tagId: String) : AutomationEvent
+    data class ConnectionChanged(val blockIds: Set<String>) : AutomationEvent
+}
+
+internal data class AutomationTriggerState(
+    val matches: Boolean,
+    val connectionStates: Map<String, Boolean>,
+    val hasConnectionChangeTrigger: Boolean
+) {
+    fun changedConnections(previous: AutomationTriggerState?): Set<String> =
+        connectionStates.filter { (id, connected) ->
+            previous?.connectionStates?.get(id)?.let { it != connected } == true
+        }.keys
+}
+
 class AutomationExecutor(
     private val context: Context,
     systemOps: AutomationSystemOps? = null
@@ -83,24 +103,13 @@ class AutomationExecutor(
 
     private val TAG = "AutomationExecutor"
 
-    /** 引擎最近收到的意图广播 action（事件驱动触发，评估后清除）。 */
-    @Volatile
-    var pendingIntentAction: String? = null
-
-    /** 事件驱动触发的挂起状态（与 pendingIntentAction 同生命周期）。 */
-    @Volatile
-    var pendingScreenEvent: String? = null
-    @Volatile
-    var pendingAlarmEvent: Boolean = false
-    @Volatile
-    var pendingNfcTag: String? = null
-
     /**
      * 特权操作入口：system_server 内注入 SystemAutomationEngine 的实现；
      * 应用进程为 null 时默认走 BridgeSystemOps（广播到 system_server）。
      * 不再有 root shell 兜底。
      */
     private val ops: AutomationSystemOps = systemOps ?: BridgeSystemOps(context)
+    private val wifiManager get() = (context.applicationContext ?: context).getSystemService(WifiManager::class.java)
 
     // The system server supplies a platform Context. Module strings live in the app package.
     private val messageResources by lazy {
@@ -163,17 +172,29 @@ class AutomationExecutor(
 
     /**
      * 执行自动化块列表。
-     * @param maxSteps 全局步数上限，防止嵌套/循环失控（INFINITE 表示不限制）。
+     * @param maxSteps 一次执行的步数上限，包含所有嵌套块和循环。
      */
     suspend fun execute(
         blocks: List<AutomationBlock>,
-        maxSteps: Long = DEFAULT_MAX_STEPS
+        maxSteps: Long = DEFAULT_MAX_STEPS,
+        event: AutomationEvent? = null
     ): ExecutionResult {
-        val steps = StepBudget(maxSteps)
+        val unsupported = firstUnsupportedBlock(blocks)
+        if (unsupported != null) return unsupportedBlockResult(unsupported)
+        return execute(blocks, Execution(maxSteps, event))
+    }
+
+    private fun firstUnsupportedBlock(blocks: List<AutomationBlock>): AutomationBlock? =
+        blocks.firstNotNullOfOrNull { block ->
+            if (block.type is BlockType.Unsupported) block
+            else firstUnsupportedBlock(block.children) ?: firstUnsupportedBlock(block.elseChildren)
+        }
+
+    private fun unsupportedBlockResult(block: AutomationBlock): ExecutionResult =
+        ExecutionResult(false, message(R.string.automation_execution_unsupported_block, block.type.id), block.id)
+
+    private suspend fun execute(blocks: List<AutomationBlock>, steps: Execution): ExecutionResult {
         for (block in blocks) {
-            if (!steps.consume()) {
-                return ExecutionResult(success = false, message = message(R.string.automation_execution_step_limit))
-            }
             val result = executeBlock(block, steps)
             if (!result.success) {
                 return result
@@ -186,32 +207,55 @@ class AutomationExecutor(
      * 评估自动化中的触发条件是否全部满足（多个触发块按 AND 组合）。
      * 用于引擎决定是否执行自动化；无触发块时视为恒满足（全局自动化）。
      */
-    suspend fun evaluateTrigger(blocks: List<AutomationBlock>): Boolean {
-        val triggers = blocks.filter { it.isTriggerBlock() }
-        if (triggers.isEmpty()) return true
-        val steps = StepBudget(DEFAULT_MAX_STEPS)
-        for (trigger in triggers) {
-            if (!steps.consume()) return false
-        // 意图/闹钟/屏幕/NFC 触发是事件驱动，不走周期边沿检测（由对应 handler 单独处理），
-        // 否则 TIME_TICK 轮询会与意图事件并发竞态、导致重复执行。
-        if (trigger.type is BlockType.TriggerIntent ||
-            trigger.type is BlockType.TriggerAlarm ||
-            trigger.type is BlockType.TriggerScreen ||
-            trigger.type is BlockType.TriggerNfc
-        ) return false
-            val result = triggerCondition(trigger)
-            if (!result.success || result.conditionMet != true) return false
+    internal suspend fun evaluateTriggerState(blocks: List<AutomationBlock>): AutomationTriggerState {
+        val connectionStates = mutableMapOf<String, Boolean>()
+        var hasConnectionChangeTrigger = false
+        var matches = true
+        val steps = Execution(DEFAULT_MAX_STEPS)
+        for (trigger in blocks.asSequence().filter { it.isTriggerBlock() }) {
+            currentCoroutineContext().ensureActive()
+            if (!steps.consume()) return AutomationTriggerState(false, emptyMap(), hasConnectionChangeTrigger)
+            when {
+                trigger.isConnectionChangeTrigger() -> {
+                    hasConnectionChangeTrigger = true
+                    val connected = when (trigger.type) {
+                        BlockType.TriggerWifi -> wifiConnection(trigger)?.connected
+                        else -> bluetoothConnection(trigger)?.connected
+                    }
+                    if (connected != null) connectionStates[trigger.id] = connected
+                    else matches = false
+                }
+                trigger.isBroadcastEventTrigger() -> matches = false
+                else -> {
+                    val result = triggerCondition(trigger)
+                    if (!result.success || result.conditionMet != true) matches = false
+                }
+            }
         }
-        return true
+        return AutomationTriggerState(matches, connectionStates, hasConnectionChangeTrigger)
+    }
+
+    private fun AutomationBlock.isBroadcastEventTrigger(): Boolean = type == BlockType.TriggerIntent ||
+        type == BlockType.TriggerAlarm || type == BlockType.TriggerScreen || type == BlockType.TriggerNfc
+
+    private fun AutomationBlock.isConnectionChangeTrigger(): Boolean = when (type) {
+        BlockType.TriggerWifi -> choiceParam("connect") == "已加入或断开连接"
+        BlockType.TriggerBluetooth -> choiceParam("connect") == "已连接或断开连接"
+        else -> false
     }
 
     /**
      * 执行单个块。
      */
-    private suspend fun executeBlock(block: AutomationBlock, steps: StepBudget): ExecutionResult {
+    private suspend fun executeBlock(block: AutomationBlock, steps: Execution): ExecutionResult {
+        currentCoroutineContext().ensureActive()
+        if (!steps.consume()) {
+            return ExecutionResult(false, message(R.string.automation_execution_step_limit), block.id)
+        }
         HyperLog.d(TAG, "Executing block: ${block.label} (${block.type.id})")
 
         return when (block.type) {
+            is BlockType.Unsupported -> unsupportedBlockResult(block)
             // ==================== 触发条件 ====================
             is BlockType.TriggerTime,
             is BlockType.TriggerWifi,
@@ -310,7 +354,7 @@ class AutomationExecutor(
     /**
      * 触发器块：仅评估触发条件本身，不执行作用域内操作。
      */
-    private fun triggerCondition(block: AutomationBlock): ExecutionResult = when (block.type) {
+    private fun triggerCondition(block: AutomationBlock, event: AutomationEvent? = null): ExecutionResult = when (block.type) {
         is BlockType.TriggerTime -> checkTimeRange(block)
         is BlockType.TriggerWifi -> checkWifiSsid(block)
         is BlockType.TriggerBluetooth -> checkBluetoothDevice(block)
@@ -340,10 +384,7 @@ class AutomationExecutor(
         is BlockType.TriggerDayOfWeek -> checkDayOfWeek(block)
         is BlockType.TriggerIntent -> {
             val action = block.stringParam("action")
-            val matched = action.isNotBlank() && pendingIntentAction == action
-            // 不在这里消费：pendingIntentAction 由 handleIntentTrigger 在 execute 后统一清除；
-            // 若这里消费，evaluateTrigger（TIME_TICK 边沿检测）会抢在 execute 前清掉它，
-            // 导致意图触发偶发失效。
+            val matched = action.isNotBlank() && (event as? AutomationEvent.IntentReceived)?.action == action
             ExecutionResult(
                 success = true,
                 message = message(if (matched) R.string.automation_execution_intent_received else R.string.automation_execution_intent_waiting, action),
@@ -352,7 +393,7 @@ class AutomationExecutor(
         }
         is BlockType.TriggerLocation -> checkLocation(block)
         is BlockType.TriggerAlarm -> {
-            val matched = pendingAlarmEvent
+            val matched = event is AutomationEvent.Alarm
             ExecutionResult(
                 true,
                 message(if (matched) R.string.automation_execution_alarm_ringing else R.string.automation_execution_alarm_waiting),
@@ -361,10 +402,11 @@ class AutomationExecutor(
         }
         is BlockType.TriggerScreen -> {
             val expected = block.choiceParam("state", "解锁")
+            val state = (event as? AutomationEvent.Screen)?.state
             // 锁定与灭屏在 Android 上是同一物理事件（灭屏即上锁），统一匹配
             val matched = when (expected) {
-                "锁定" -> pendingScreenEvent == "灭屏" || pendingScreenEvent == "锁定"
-                else -> pendingScreenEvent == expected
+                "锁定" -> state == "灭屏" || state == "锁定"
+                else -> state == expected
             }
             ExecutionResult(
                 true,
@@ -376,11 +418,11 @@ class AutomationExecutor(
         is BlockType.TriggerHoliday -> checkHoliday(block)
         is BlockType.TriggerNfc -> {
             val tagId = block.stringParam("tagId").trim()
-            val matched = pendingNfcTag != null &&
-                (tagId.isBlank() || pendingNfcTag.equals(tagId, ignoreCase = true))
+            val scanned = (event as? AutomationEvent.Nfc)?.tagId
+            val matched = scanned != null && (tagId.isBlank() || scanned.equals(tagId, ignoreCase = true))
             ExecutionResult(
                 true,
-                if (matched) message(R.string.automation_execution_nfc_scanned, pendingNfcTag)
+                if (matched) message(R.string.automation_execution_nfc_scanned, scanned)
                 else message(R.string.automation_execution_nfc_waiting),
                 conditionMet = matched
             )
@@ -392,14 +434,19 @@ class AutomationExecutor(
      * 执行触发器：条件满足时执行其 children（{} 作用域内操作），
      * 不满足时仅跳过作用域内操作，不影响平级块。
      */
-    private suspend fun executeTrigger(block: AutomationBlock, steps: StepBudget): ExecutionResult {
-        val condition = triggerCondition(block)
+    private suspend fun executeTrigger(block: AutomationBlock, steps: Execution): ExecutionResult {
+        val condition = if (block.isConnectionChangeTrigger()) {
+            val changed = (steps.event as? AutomationEvent.ConnectionChanged)?.blockIds.orEmpty()
+            ExecutionResult(true, message(R.string.automation_execution_trigger), conditionMet = block.id in changed)
+        } else {
+            triggerCondition(block, steps.event)
+        }
         if (!condition.success) return condition
         return if (condition.conditionMet == true) {
             if (block.children.isEmpty()) {
                 ExecutionResult(true, message(R.string.automation_execution_no_trigger_actions))
             } else {
-                execute(block.children, steps.remaining())
+                execute(block.children, steps)
             }
         } else {
             ExecutionResult(true, message(R.string.automation_execution_trigger_skipped))
@@ -699,12 +746,16 @@ class AutomationExecutor(
         val modeId = block.stringParam("modeId")
         if (modeId.isBlank()) return ExecutionResult(false, message(R.string.automation_execution_missing_mode))
         val enabled = block.stateExpected()
-        if (enabled) {
+        val succeeded = if (enabled) {
             ModeControlBridge.activateMode(context, modeId)
         } else {
             ModeControlBridge.deactivateMode(context, modeId)
         }
-        return ExecutionResult(true, message(if (enabled) R.string.automation_execution_mode_enabled else R.string.automation_execution_mode_disabled, modeId))
+        return systemResult(
+            succeeded,
+            message(if (enabled) R.string.automation_execution_mode_enabled else R.string.automation_execution_mode_disabled, modeId),
+            settingFailure(R.string.automation_action_set_mode)
+        )
     }
 
     // ==================== 应用实现 ====================
@@ -773,7 +824,7 @@ class AutomationExecutor(
 
     // ==================== 控制流实现 ====================
 
-    private suspend fun executeIf(block: AutomationBlock, steps: StepBudget): ExecutionResult {
+    private suspend fun executeIf(block: AutomationBlock, steps: Execution): ExecutionResult {
         // children[0] 为条件块，children[1..] 为 THEN 分支
         if (block.children.isEmpty()) {
             return ExecutionResult(false, message(R.string.automation_execution_if_missing_condition))
@@ -785,24 +836,23 @@ class AutomationExecutor(
         return if (result.conditionMet == true) {
             val thenBlocks = block.children.drop(1)
             if (thenBlocks.isEmpty()) ExecutionResult(true, message(R.string.automation_execution_no_matching_actions))
-            else execute(thenBlocks, steps.remaining())
+            else execute(thenBlocks, steps)
         } else {
             if (block.elseChildren.isEmpty()) ExecutionResult(true, message(R.string.automation_execution_no_else_actions))
-            else execute(block.elseChildren, steps.remaining())
+            else execute(block.elseChildren, steps)
         }
     }
 
-    private suspend fun executeRepeatCount(block: AutomationBlock, steps: StepBudget): ExecutionResult {
+    private suspend fun executeRepeatCount(block: AutomationBlock, steps: Execution): ExecutionResult {
         val count = block.intParam("count", 1)
         return repeatLoop(block, count, steps)
     }
 
-    private suspend fun repeatLoop(block: AutomationBlock, count: Int, steps: StepBudget): ExecutionResult {
+    private suspend fun repeatLoop(block: AutomationBlock, count: Int, steps: Execution): ExecutionResult {
         val children = block.children
         if (children.isEmpty()) return ExecutionResult(true, message(R.string.automation_execution_repeat_empty))
         for (i in 1..count) {
-            if (!steps.consume()) return ExecutionResult(false, message(R.string.automation_execution_step_limit))
-            val result = execute(children, steps.remaining())
+            val result = execute(children, steps)
             if (!result.success) {
                 return ExecutionResult(
                     success = false,
@@ -815,14 +865,14 @@ class AutomationExecutor(
     }
 
     private suspend fun executeWait(block: AutomationBlock): ExecutionResult {
-        val seconds = block.intParam("seconds", 1)
+        val seconds = block.intParam("seconds", 1).coerceIn(0, 3600)
         delay(seconds * 1000L)
         return ExecutionResult(true, message(R.string.automation_execution_waited, seconds))
     }
 
     // ==================== 逻辑运算实现 ====================
 
-    private suspend fun executeAnd(block: AutomationBlock, steps: StepBudget): ExecutionResult {
+    private suspend fun executeAnd(block: AutomationBlock, steps: Execution): ExecutionResult {
         for (child in block.children) {
             val result = executeBlock(child, steps)
             if (!result.success) return result
@@ -833,7 +883,7 @@ class AutomationExecutor(
         return ExecutionResult(true, message(R.string.automation_execution_and_matched), conditionMet = true)
     }
 
-    private suspend fun executeOr(block: AutomationBlock, steps: StepBudget): ExecutionResult {
+    private suspend fun executeOr(block: AutomationBlock, steps: Execution): ExecutionResult {
         for (child in block.children) {
             val result = executeBlock(child, steps)
             if (!result.success) return result
@@ -847,8 +897,7 @@ class AutomationExecutor(
     // ==================== 条件判断实现 ====================
 
     private fun checkWifiState(block: AutomationBlock, expected: Boolean, label: String = message(R.string.automation_action_check_wifi)): ExecutionResult {
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val actual = wifiManager.isWifiEnabled
+        val actual = wifiManager?.isWifiEnabled == true
         return conditionResult(label, actual, expected)
     }
 
@@ -858,47 +907,48 @@ class AutomationExecutor(
         return conditionResult(label, actual, expected)
     }
 
-    private fun checkBluetoothDevice(block: AutomationBlock): ExecutionResult {
+    private data class ConnectionStatus(val connected: Boolean, val label: String)
+
+    private fun bluetoothConnection(block: AutomationBlock): ConnectionStatus? {
         val expectedDevice = block.stringParam("device").trim()
-        val connect = block.choiceParam("connect", "已连接")
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-        val connectedNames = try {
+        return try {
+            val connectedDevices =
             adapter?.bondedDevices
                 ?.filter { isDeviceConnected(it) }
-                ?.map { it.name ?: it.address }
-                ?.toSet()
-                ?: emptySet()
+                ?.map { it.address to it.name }
+                .orEmpty()
+            val connected = if (expectedDevice.isBlank()) connectedDevices.isNotEmpty() else {
+                connectedDevices.any { (address, name) ->
+                    address.equals(expectedDevice, ignoreCase = true) || name.equals(expectedDevice, ignoreCase = true)
+                }
+            }
+            val label = connectedDevices.joinToString { (address, name) -> name ?: address }
+                .ifEmpty { message(R.string.automation_execution_no_devices) }
+            ConnectionStatus(connected, label)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Bluetooth connection status unavailable", e)
+            null
         } catch (e: Exception) {
-            emptySet()
+            Log.w(TAG, "Bluetooth connection query failed", e)
+            null
         }
-        // 未指定设备时默认"全部蓝牙设备"：只要连接了任意设备即视为已连接
-        val hasAnyDevice = connectedNames.isNotEmpty()
-        val connected = if (expectedDevice.isBlank()) {
-            hasAnyDevice
-        } else {
-            connectedNames.any { it.equals(expectedDevice, ignoreCase = true) }
-        }
-        val met = when (connect) {
-            "已连接" -> connected
-            "已断开连接" -> !connected
-            else -> true // 已连接或断开连接：状态变化即触发（边沿检测处理）
-        }
+    }
+
+    private fun checkBluetoothDevice(block: AutomationBlock): ExecutionResult {
+        val status = bluetoothConnection(block)
+            ?: return ExecutionResult(false, message(R.string.automation_action_trigger_bluetooth), block.id)
+        val met = status.connected == (block.choiceParam("connect", "已连接") == "已连接")
         return ExecutionResult(
             true,
-            message(R.string.automation_execution_bluetooth_trigger_status, connectedNames.ifEmpty { message(R.string.automation_execution_no_devices) }, matchStatus(met)),
+            message(R.string.automation_execution_bluetooth_trigger_status, status.label, matchStatus(met)),
             conditionMet = met
         )
     }
 
-    /** BluetoothDevice.isConnected 是隐藏 API，通过反射判断。 */
-    private fun isDeviceConnected(device: Any): Boolean {
-        return try {
-            val method = device.javaClass.getMethod("isConnected")
-            method.invoke(device) as? Boolean ?: false
-        } catch (e: Exception) {
-            false
-        }
-    }
+    @androidx.annotation.RequiresPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+    private fun isDeviceConnected(device: BluetoothDevice): Boolean =
+        device.isConnected(BluetoothDevice.TRANSPORT_BREDR) || device.isConnected(BluetoothDevice.TRANSPORT_LE)
 
     private fun checkBatteryLevel(block: AutomationBlock): ExecutionResult {
         val operator = block.choiceParam("operator", "大于")
@@ -969,48 +1019,50 @@ class AutomationExecutor(
     }
 
     private fun checkWifiSsid(block: AutomationBlock): ExecutionResult {
-        val expectedSsid = block.stringParam("ssid").trim().removePrefix("\"").removeSuffix("\"")
-        val connect = block.choiceParam("connect", "已加入")
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val currentSsid = currentWifiSsid(wifiManager)
-        // 未指定 SSID 时默认"全部 WiFi"：只要连接了任意 WiFi 即视为已加入
-        val hasAnyWifi = !currentSsid.isNullOrBlank()
-        val connected = if (expectedSsid.isBlank()) {
-            hasAnyWifi
-        } else {
-            currentSsid.equals(expectedSsid, ignoreCase = true)
-        }
-        val met = when (connect) {
-            "已加入" -> connected
-            "已断开连接" -> !connected
-            else -> true // 已加入或断开连接：状态变化即触发（边沿检测处理）
-        }
+        val status = wifiConnection(block)
+            ?: return ExecutionResult(false, message(R.string.automation_action_trigger_wifi), block.id)
+        val met = status.connected == (block.choiceParam("connect", "已加入") == "已加入")
         return ExecutionResult(
             true,
-            message(R.string.automation_execution_wifi_trigger_status, currentSsid ?: message(R.string.automation_choice_disconnected), matchStatus(met)),
+            message(R.string.automation_execution_wifi_trigger_status, status.label, matchStatus(met)),
             conditionMet = met
         )
     }
 
-    /** 当前 WiFi SSID（脱敏时回退 configuredNetworks 按 networkId 解析）。 */
-    private fun currentWifiSsid(wifiManager: WifiManager): String? {
+    @Suppress("DEPRECATION")
+    private fun wifiConnection(block: AutomationBlock): ConnectionStatus? {
+        val wifi = wifiManager ?: return null
+        val expectedSsid = block.stringParam("ssid").trim().removeSurrounding("\"")
         return try {
-            @Suppress("DEPRECATION")
-            val info = wifiManager.connectionInfo
-            if (info == null || info.networkId == -1) return null
-            @Suppress("DEPRECATION")
-            val ssid = info.ssid
-                ?.removePrefix("\"")?.removeSuffix("\"")
-                ?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
-                ?: wifiManager.configuredNetworks
-                    ?.firstOrNull { it.networkId == info.networkId }
-                    ?.SSID
-                    ?.removePrefix("\"")?.removeSuffix("\"")
-            ssid?.takeUnless { it.isBlank() || it == "<unknown ssid>" }
+            val info = wifi.connectionInfo
+            val ssid = info?.ssid.visibleSsid() ?: info?.networkId?.takeIf { it >= 0 }?.let { networkId ->
+                try {
+                    wifi.configuredNetworks?.firstOrNull { it.networkId == networkId }?.SSID.visibleSsid()
+                } catch (_: SecurityException) {
+                    null
+                }
+            }
+            if (ssid != null) return ConnectionStatus(expectedSsid.isBlank() || ssid == expectedSsid, ssid)
+
+            // SSID and network ID may be redacted even while a Wi-Fi network is active.
+            val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return null
+            val connected = (info?.networkId ?: -1) >= 0 || connectivity.allNetworks.any { network ->
+                connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            if (connected && expectedSsid.isNotBlank()) return null
+            val label = if (connected) message(R.string.automation_choice_connected) else message(R.string.automation_choice_disconnected)
+            ConnectionStatus(connected, label)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Wi-Fi connection status unavailable", e)
+            null
         } catch (e: Exception) {
+            Log.w(TAG, "Wi-Fi connection query failed", e)
             null
         }
     }
+
+    private fun String?.visibleSsid(): String? =
+        this?.removeSurrounding("\"")?.takeUnless { it.isBlank() || it == WifiManager.UNKNOWN_SSID }
 
     private fun checkDayOfWeek(block: AutomationBlock): ExecutionResult {
         val days = block.choiceParam("days", "每天")
@@ -1074,11 +1126,7 @@ class AutomationExecutor(
     }
 
     private fun checkMusicPlaying(block: AutomationBlock, expected: Boolean, label: String = message(R.string.automation_action_check_music_playing)): ExecutionResult {
-        val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
-        val controllers = msm.getActiveSessions(null)
-        val playing = controllers.any { ctrl ->
-            ctrl.playbackState?.state == PlaybackState.STATE_PLAYING
-        }
+        val playing = context.getSystemService(AudioManager::class.java)?.isMusicActive == true
         return conditionResult(label, playing, expected)
     }
 
@@ -1104,7 +1152,7 @@ class AutomationExecutor(
 
     private fun checkHotspotState(block: AutomationBlock, expected: Boolean): ExecutionResult {
         val actual = try {
-            val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val wifiManager = wifiManager ?: return ExecutionResult(false, message(R.string.hotspot_control), block.id)
             wifiManager.javaClass.getMethod("isWifiApEnabled").invoke(wifiManager) as Boolean
         } catch (e: Exception) {
             false
@@ -1308,17 +1356,47 @@ class AutomationExecutor(
                 return ExecutionResult(false, message(R.string.automation_execution_tts_init_failed))
             }
             engine.language = Locale.getDefault()
-            val result = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "hypermodes_speak")
+            val spoken = withTimeoutOrNull(120_000L) { speakAndWait(engine, text) } == true
             ExecutionResult(
-                result == TextToSpeech.SUCCESS,
-                if (result == TextToSpeech.SUCCESS) message(R.string.automation_execution_tts_spoken, text) else message(R.string.automation_execution_tts_failed)
+                spoken,
+                if (spoken) message(R.string.automation_execution_tts_spoken, text) else message(R.string.automation_execution_tts_failed)
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ExecutionResult(false, failureMessage(R.string.automation_execution_tts_failed, e))
         } finally {
             runCatching { tts?.shutdown() }
         }
     }
+
+    private suspend fun speakAndWait(engine: TextToSpeech, text: String): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val completed = AtomicBoolean()
+            fun finish(success: Boolean) {
+                if (completed.compareAndSet(false, true) && continuation.isActive) {
+                    continuation.resume(success)
+                }
+            }
+
+            val utterance = "hypermodes_speak"
+            val listenerResult = engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId == utterance) finish(true)
+                }
+                @Deprecated("Implementing the compatibility callback required by Android")
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId == utterance) finish(false)
+                }
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    if (utteranceId == utterance) finish(false)
+                }
+            })
+            if (listenerResult != TextToSpeech.SUCCESS ||
+                engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utterance) != TextToSpeech.SUCCESS
+            ) finish(false)
+        }
 
     // ==================== 内部工具 ====================
 
@@ -1383,15 +1461,12 @@ class AutomationExecutor(
         private const val DEFAULT_MAX_STEPS = 10_000L
     }
 
-    /** 全局步数预算：消耗 + 剩余，防止失控循环。 */
-    private class StepBudget(private var remaining: Long) {
+    private class Execution(private var remaining: Long, val event: AutomationEvent? = null) {
         fun consume(): Boolean {
             if (remaining <= 0) return false
             remaining--
             return true
         }
-
-        fun remaining(): Long = remaining
     }
 }
 

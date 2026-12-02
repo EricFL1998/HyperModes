@@ -3,17 +3,17 @@ package com.banana.hypermodes.ui.components
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.banana.hypermodes.R
 import com.banana.hypermodes.data.ImportedIntentStore
+import com.banana.hypermodes.data.LocationTransition
 import com.banana.hypermodes.data.ModeTrigger
 import com.banana.hypermodes.data.ModeTriggerGroup
 import top.yukonga.miuix.kmp.basic.Card
@@ -27,26 +27,29 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Display a trigger group with visual indication for compound (AND) logic
- * Compound triggers can be edited via long press
+ * Compound triggers can be edited by tapping the card.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TriggerGroupCard(
     group: ModeTriggerGroup,
-    groupIndex: Int,
     onRemove: () -> Unit,
-    onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onEdit: (() -> Unit)? = null
 ) {
+    val editLabel = stringResource(R.string.edit_compound_trigger)
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .then(
-                if (group is ModeTriggerGroup.Compound && onLongClick != null) {
+                if (onEdit != null) {
                     Modifier.combinedClickable(
-                        onClick = {},
-                        onLongClick = onLongClick
+                        onClick = onEdit,
+                        onClickLabel = editLabel,
+                        onLongClick = onEdit,
+                        onLongClickLabel = editLabel,
+                        role = Role.Button
                     )
                 } else {
                     Modifier
@@ -69,9 +72,8 @@ fun TriggerGroupCard(
                         Text(
                             text = stringResource(
                                 R.string.trigger_summary,
-                                getTriggerTypeIcon(group.trigger),
-                                getTriggerTitle(group.trigger),
-                                getTriggerDescription(group.trigger)
+                                triggerTitle(group.trigger),
+                                triggerDescription(group.trigger)
                             ),
                             style = MiuixTheme.textStyles.body1,
                             modifier = Modifier.weight(1f)
@@ -79,13 +81,16 @@ fun TriggerGroupCard(
                     }
                     is ModeTriggerGroup.Compound -> {
                         Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = group.name ?: stringResource(R.string.trigger_group_and_logic),
+                                style = MiuixTheme.textStyles.body1
+                            )
                             group.triggers.forEach { trigger ->
                                 Text(
                                     text = stringResource(
                                         R.string.trigger_summary,
-                                        getTriggerTypeIcon(trigger),
-                                        getTriggerTitle(trigger),
-                                        getTriggerDescription(trigger)
+                                        triggerTitle(trigger),
+                                        triggerDescription(trigger)
                                     ),
                                     style = MiuixTheme.textStyles.body2
                                 )
@@ -96,7 +101,7 @@ fun TriggerGroupCard(
                 
                 IconButton(
                     onClick = onRemove,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
@@ -110,23 +115,7 @@ fun TriggerGroupCard(
 }
 
 @Composable
-private fun getTriggerTypeIcon(trigger: ModeTrigger): String {
-    return when (trigger) {
-        is ModeTrigger.Time -> "⏰"
-        is ModeTrigger.App -> "📱"
-        is ModeTrigger.Wifi -> "📡"
-        is ModeTrigger.Bluetooth -> "🔵"
-        is ModeTrigger.Music -> "🎵"
-        is ModeTrigger.Location -> "📍"
-        is ModeTrigger.Intent -> "⚡"
-        is ModeTrigger.Battery -> "🔋"
-        is ModeTrigger.Nfc -> "📇"
-        is ModeTrigger.Holiday -> "🎉"
-    }
-}
-
-@Composable
-private fun getTriggerTitle(trigger: ModeTrigger): String {
+private fun triggerTitle(trigger: ModeTrigger): String {
     return when (trigger) {
         is ModeTrigger.Time -> stringResource(R.string.trigger_time)
         is ModeTrigger.App -> stringResource(R.string.trigger_app)
@@ -142,7 +131,7 @@ private fun getTriggerTitle(trigger: ModeTrigger): String {
 }
 
 @Composable
-private fun getTriggerDescription(trigger: ModeTrigger): String {
+internal fun triggerDescription(trigger: ModeTrigger): String {
     val context = LocalContext.current
     val importedConfigs = remember { ImportedIntentStore.loadAll(context) }
     val separator = stringResource(R.string.list_separator)
@@ -158,27 +147,33 @@ private fun getTriggerDescription(trigger: ModeTrigger): String {
                 try {
                     val appInfo = pm.getApplicationInfo(packageName, 0)
                     pm.getApplicationLabel(appInfo).toString()
-                } catch (e: Exception) {
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
                     packageName
                 }
-            }.take(50)
+            }
         }
         is ModeTrigger.Wifi -> trigger.ssids.joinToString(separator)
         is ModeTrigger.Bluetooth -> {
             if (trigger.matchAnyCarAudio) stringResource(R.string.any_car_bluetooth)
             else {
-                val bluetoothAdapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+                val bluetoothAdapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter
                 trigger.deviceAddresses.joinToString(separator) { address ->
                     try {
                         bluetoothAdapter?.getRemoteDevice(address)?.name ?: address
-                    } catch (e: Exception) {
+                    } catch (_: SecurityException) {
+                        address
+                    } catch (_: IllegalArgumentException) {
                         address
                     }
                 }
             }
         }
         is ModeTrigger.Music -> stringResource(R.string.trigger_on_music)
-        is ModeTrigger.Location -> trigger.target.addressName ?: stringResource(R.string.location_trigger)
+        is ModeTrigger.Location -> stringResource(
+            if (trigger.transition == LocationTransition.ARRIVE) R.string.trigger_on_location_arrive
+            else R.string.trigger_on_location_leave,
+            trigger.target.addressName ?: stringResource(R.string.location_trigger)
+        )
         is ModeTrigger.Intent -> {
             importedConfigs.firstNotNullOfOrNull { config ->
                 if (config.packageName == trigger.packageName) {

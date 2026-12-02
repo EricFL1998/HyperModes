@@ -6,10 +6,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.util.AtomicFile
 import android.util.Log
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.protocol.Protocol
 import java.io.File
+import java.util.UUID
 
 /**
  * Ask the system_server bridge to capture the current lock-screen style JSON +
@@ -58,7 +60,7 @@ object WallpaperSnapshotBridge {
                         templateEditorFile.takeIf { it.exists() }?.readText()
                     }.getOrNull(),
                     subjectMaskPath = subjectMaskFile.takeIf { it.exists() }?.absolutePath,
-                    effectType = lockEffectFile.takeIf { it.exists() }?.readText()?.toIntOrNull(),
+                    effectType = runCatching { lockEffectFile.readText().toIntOrNull() }.getOrNull(),
                     which = 2
                 )
             } else null,
@@ -66,7 +68,7 @@ object WallpaperSnapshotBridge {
                 WallpaperItem(
                     imagePath = desktopFile.absolutePath,
                     sysImagePath = File(sysPreviewDir, "desktop_wallpaper.jpg").absolutePath,
-                    effectType = desktopEffectFile.takeIf { it.exists() }?.readText()?.toIntOrNull(),
+                    effectType = runCatching { desktopEffectFile.readText().toIntOrNull() }.getOrNull(),
                     which = 1
                 )
             } else null
@@ -86,7 +88,9 @@ object WallpaperSnapshotBridge {
     /** Capture into a mode-specific dir; used after the user edits wallpaper in
      *  the official UI so the resulting set can be stored in the mode. */
     fun capture(context: Context, modeId: String, onResult: (WallpaperSet?) -> Unit) {
-        captureInternal(context, modeId = modeId, previewOnly = false, onResult)
+        val snapshotId = "snapshot-${UUID.randomUUID()}"
+        HyperLog.i("WallpaperSnapshotBridge", "capture mode=$modeId snapshot=$snapshotId")
+        captureInternal(context, modeId = snapshotId, previewOnly = false, onResult)
     }
 
     /**
@@ -94,25 +98,28 @@ object WallpaperSnapshotBridge {
      * 让编辑器从保存的样式开始编辑而不是当前系统样式。
      *
      * @param item 模式已保存的 WallpaperItem（lock 或 desktop）
-     * @param onDone 预置完成后回调（主线程）；true=成功（含超时失败）
+     * @param onDone 预置完成后回调（主线程）；成功返回 true，超时返回 false。
      */
     fun prepareEdit(context: Context, item: WallpaperItem, onDone: (Boolean) -> Unit) {
         HyperLog.i("WallpaperSnapshotBridge", "prepareEdit: which=${item.which} imagePath=${item.imagePath} sysImagePath=${item.sysImagePath}")
         val handler = Handler(Looper.getMainLooper())
         var delivered = false
+        fun deliver(result: Boolean) {
+            if (delivered) return
+            delivered = true
+            onDone(result)
+        }
+        val timeout = Runnable {
+            Log.w("WallpaperSnapshotBridge", "prepareEdit timeout: which=${item.which}")
+            deliver(false)
+        }
         val receiver = object : ResultReceiver(handler) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                 if (delivered) return
-                delivered = true
+                handler.removeCallbacks(timeout)
                 HyperLog.i("WallpaperSnapshotBridge", "prepareEdit result: which=${item.which} resultCode=$resultCode")
-                onDone(resultCode == 0)
+                deliver(resultCode == 0)
             }
-        }
-        val timeout = Runnable {
-            if (delivered) return@Runnable
-            delivered = true
-            Log.w("WallpaperSnapshotBridge", "prepareEdit timeout: which=${item.which}")
-            onDone(false)
         }
         handler.postDelayed(timeout, 10000)
         try {
@@ -145,12 +152,10 @@ object WallpaperSnapshotBridge {
                     }
                 }
             )
-        } catch (t: Throwable) {
+        } catch (e: Exception) {
             handler.removeCallbacks(timeout)
-            if (!delivered) {
-                delivered = true
-                onDone(false)
-            }
+            Log.w("WallpaperSnapshotBridge", "Could not send prepareEdit request", e)
+            handler.post { deliver(false) }
         }
     }
 
@@ -174,8 +179,17 @@ object WallpaperSnapshotBridge {
 
         val receiver = object : ResultReceiver(handler) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+                if (delivered) return
                 handler.removeCallbacks(timeout)
-                deliver(parse(context, resultData, modeId, previewOnly))
+                val result = if (resultCode == 0) {
+                    try {
+                        parse(context, resultData, modeId, previewOnly)
+                    } catch (e: Exception) {
+                        Log.w("WallpaperSnapshotBridge", "Could not read wallpaper snapshot", e)
+                        null
+                    }
+                } else null
+                deliver(result)
             }
         }
         try {
@@ -187,9 +201,10 @@ object WallpaperSnapshotBridge {
                     putExtra(Protocol.EXTRA_RESULT_RECEIVER, receiver)
                 }
             )
-        } catch (t: Throwable) {
+        } catch (e: Exception) {
             handler.removeCallbacks(timeout)
-            deliver(null)
+            Log.w("WallpaperSnapshotBridge", "Could not send capture request", e)
+            handler.post { deliver(null) }
         }
     }
 
@@ -250,18 +265,18 @@ object WallpaperSnapshotBridge {
             previewOnly
         )
         val lockJson = data.getString(Protocol.EXTRA_LOCKSCREEN_JSON)
+        val lockSystemPath = data.getString(Protocol.EXTRA_LOCK_SYS_IMAGE_PATH)
+        val desktopSystemPath = data.getString(Protocol.EXTRA_DESKTOP_SYS_IMAGE_PATH)
         HyperLog.i("WallpaperSnapshotBridge", "parse result: lockBytes=" + (lockBytes?.size) +
             " desktopBytes=" + (desktopBytes?.size) +
             " maskBytes=" + (subjectMaskBytes?.size) +
             " lockImage=" + lockImage + " desktopImage=" + desktopImage +
             " hasJson=" + (lockJson != null))
-        if (lockImage == null && desktopImage == null && lockJson == null) return null
-
-        return WallpaperSet(
-            lock = if (lockImage != null || lockJson != null) {
+        val result = WallpaperSet(
+            lock = if (lockImage != null || lockSystemPath != null || lockJson != null) {
                 WallpaperItem(
                     imagePath = lockImage,
-                    sysImagePath = data.getString(Protocol.EXTRA_LOCK_SYS_IMAGE_PATH),
+                    sysImagePath = lockSystemPath,
                     sysSubjectMaskPath = data.getString(Protocol.EXTRA_SUBJECT_MASK_SYS_PATH),
                     lockscreenJson = lockJson,
                     templateEditorJson = data.getString(Protocol.EXTRA_TEMPLATE_EDITOR_JSON),
@@ -272,10 +287,10 @@ object WallpaperSnapshotBridge {
                     which = 2
                 )
             } else null,
-            desktop = if (desktopImage != null) {
+            desktop = if (desktopImage != null || desktopSystemPath != null) {
                 WallpaperItem(
                     imagePath = desktopImage,
-                    sysImagePath = data.getString(Protocol.EXTRA_DESKTOP_SYS_IMAGE_PATH),
+                    sysImagePath = desktopSystemPath,
                     scrollEnabled = if (data.containsKey(Protocol.EXTRA_DESKTOP_SCROLL_ENABLED)) {
                         data.getBoolean(Protocol.EXTRA_DESKTOP_SCROLL_ENABLED)
                     } else null,
@@ -286,6 +301,7 @@ object WallpaperSnapshotBridge {
                 )
             } else null
         )
+        return result.takeIf { it.hasAny }
     }
 
     /**
@@ -304,28 +320,23 @@ object WallpaperSnapshotBridge {
         HyperLog.i("WallpaperSnapshotBridge", "prepareEditSet: which=$which")
         val editedItem = if (which == 2) set.lock else set.desktop
         val otherItem = if (which == 2) set.desktop else set.lock
-        var remaining = 0
+        val items = listOfNotNull(editedItem, otherItem)
+        if (items.isEmpty()) {
+            Handler(Looper.getMainLooper()).post { onDone(false) }
+            return
+        }
+        var remaining = items.size
         var failed = false
         val checkDone = { ok: Boolean ->
             if (!ok) failed = true
             remaining--
-            if (remaining <= 0) {
+            if (remaining == 0) {
                 HyperLog.i("WallpaperSnapshotBridge", "prepareEditSet done: success=${!failed}")
                 onDone(!failed)
             }
         }
-        if (editedItem != null) {
-            remaining++
-            prepareEdit(context, editedItem) { ok -> checkDone(ok) }
-        }
         // 另一侧即使未保存也要预置为当前系统值，防止编辑器把它重置为默认。
-        if (otherItem != null) {
-            remaining++
-            prepareEdit(context, otherItem) { ok -> checkDone(ok) }
-        }
-        if (remaining == 0) {
-            onDone(false)
-        }
+        items.forEach { prepareEdit(context, it, checkDone) }
     }
 
     /** preview 模式缓存壁纸特效类型，供 readCachedCurrent 立即使用。 */
@@ -362,9 +373,17 @@ object WallpaperSnapshotBridge {
                 )
                 dir.mkdirs()
                 val file = File(dir, fileName)
-                file.writeBytes(bytes)
+                val atomicFile = AtomicFile(file)
+                val stream = atomicFile.startWrite()
+                try {
+                    stream.write(bytes)
+                    atomicFile.finishWrite(stream)
+                } catch (e: Exception) {
+                    atomicFile.failWrite(stream)
+                    throw e
+                }
                 file.absolutePath
-            }.getOrNull()
+            }.getOrNull() ?: fallbackPath
         }
         return fallbackPath
     }

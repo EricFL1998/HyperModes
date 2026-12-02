@@ -151,6 +151,8 @@ class DrivingTriggerManager(
                 if (last != null && last.hasSpeed()) currentSpeedKmH = last.speed * 3.6f
             }
             log("Motion (GPS speed) listener registered")
+        } catch (e: SecurityException) {
+            log("Location access denied: ${e.message}")
         } catch (e: Exception) {
             log("Failed to register motion listener: ${e.message}")
         }
@@ -316,6 +318,8 @@ class DrivingTriggerManager(
                     // This is not ideal but works as a fallback
                 }
             }
+        } catch (e: SecurityException) {
+            log("Bonded Bluetooth device access denied: ${e.message}")
         } catch (e: Exception) {
             log("Error getting connected devices: ${e.message}")
         }
@@ -330,6 +334,9 @@ class DrivingTriggerManager(
         return try {
             val bluetoothClass = device.bluetoothClass
             bluetoothClass?.deviceClass == android.bluetooth.BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO
+        } catch (e: SecurityException) {
+            log("Bluetooth class access denied: ${e.message}")
+            false
         } catch (e: Exception) {
             false
         }

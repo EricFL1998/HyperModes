@@ -134,9 +134,8 @@ class SystemKeepAliveHook(private val module: XposedModule) {
 
                         if (targetPkg == Protocol.MODULE_PACKAGE) {
                             // Force the flag that bypasses stopped-state filtering
-                            val FLAG_INCLUDE_STOPPED_PACKAGES = 0x00000020
                             val oldFlags = intent.flags
-                            intent.addFlags(FLAG_INCLUDE_STOPPED_PACKAGES)
+                            intent.addFlags(android.content.Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                             log("forced FLAG_INCLUDE_STOPPED_PACKAGES for ${intent.action} -> $targetPkg (flags: 0x${oldFlags.toString(16)} -> 0x${intent.flags.toString(16)})")
                         }
                     }

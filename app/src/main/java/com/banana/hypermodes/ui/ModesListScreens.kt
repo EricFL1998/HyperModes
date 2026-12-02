@@ -77,8 +77,9 @@ fun MainTabsScreen(
     modeToEdit: Mode?,
     isCreatingNewMode: Boolean,
     onDismissEdit: () -> Unit,
-    onDoneEdit: (Mode) -> Unit,
-    onCreateAutomation: (name: String, icon: String) -> Unit = { _, _ -> },
+    onDoneEdit: (Mode) -> Boolean,
+    automationRefreshTrigger: Int = 0,
+    onCreateAutomation: (name: String, icon: String) -> Boolean = { _, _ -> true },
     onEditAutomation: (com.banana.hypermodes.automation.SavedAutomation) -> Unit = {},
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -181,6 +182,7 @@ fun MainTabsScreen(
                 1 -> AutomationsScreen(
                     onBack = onBack,
                     bottomBarPadding = bottomBarPadding,
+                    refreshTrigger = automationRefreshTrigger,
                     onEditAutomation = onEditAutomation
                 )
             }
@@ -191,8 +193,7 @@ fun MainTabsScreen(
                 show = showCreateAutomationDialog,
                 onDismissRequest = { showCreateAutomationDialog = false },
                 onDone = { name, icon ->
-                    showCreateAutomationDialog = false
-                    onCreateAutomation(name, icon)
+                    if (onCreateAutomation(name, icon)) showCreateAutomationDialog = false
                 }
             )
             CreateModeDialog(
@@ -235,7 +236,7 @@ fun ModesListScreen(
     modeToEdit: Mode?,
     isCreatingNewMode: Boolean,
     onDismissEdit: () -> Unit,
-    onDoneEdit: (Mode) -> Unit,
+    onDoneEdit: (Mode) -> Boolean,
 ) {
     ModesListScreenContent(
         modes = modes,
@@ -262,7 +263,7 @@ fun ModesListScreenContent(
     modeToEdit: Mode?,
     isCreatingNewMode: Boolean,
     onDismissEdit: () -> Unit,
-    onDoneEdit: (Mode) -> Unit,
+    onDoneEdit: (Mode) -> Boolean,
     showFab: Boolean = true,
     showCreateDialog: Boolean = true,
     bottomBarPadding: Dp = 0.dp

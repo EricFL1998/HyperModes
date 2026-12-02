@@ -1,5 +1,6 @@
 package com.banana.hypermodes.systemserver.executor
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -61,6 +62,7 @@ class SystemOpsExecutor(private val context: Context) {
      * 移动数据：Android 17 移除了 ConnectivityManager.setMobileDataEnabled，
      * 系统进程改用 TelephonyManager.setDataEnabled（system uid 持 MODIFY_PHONE_STATE）。
      */
+    @SuppressLint("MissingPermission") // Called in system_server, which holds MODIFY_PHONE_STATE.
     fun setMobileDataEnabled(enabled: Boolean): Boolean {
         try {
             val tm = context.getSystemService(TelephonyManager::class.java)
@@ -122,6 +124,9 @@ class SystemOpsExecutor(private val context: Context) {
             method.invoke(sm, target.subscriptionId)
             log("setPreferredSimSlot(slot $slot -> subId ${target.subscriptionId})")
             true
+        } catch (e: SecurityException) {
+            log("setPreferredSimSlot denied: ${e.message}")
+            false
         } catch (t: Throwable) {
             log("setPreferredSimSlot failed: ${t.message}")
             false
@@ -190,9 +195,9 @@ class SystemOpsExecutor(private val context: Context) {
         return try {
             val wm = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
             @Suppress("DEPRECATION")
-            wm.setWifiEnabled(enabled)
-            log("setWifiEnabled($enabled)")
-            true
+            val accepted = wm.setWifiEnabled(enabled)
+            log("setWifiEnabled($enabled) -> $accepted")
+            accepted
         } catch (t: Throwable) {
             log("setWifiEnabled failed: ${t.message}")
             false
@@ -205,9 +210,12 @@ class SystemOpsExecutor(private val context: Context) {
             val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
                 ?: return false
             @Suppress("DEPRECATION")
-            if (enabled) adapter.enable() else adapter.disable()
-            log("setBluetoothEnabled($enabled)")
-            true
+            val accepted = if (enabled) adapter.enable() else adapter.disable()
+            log("setBluetoothEnabled($enabled) -> $accepted")
+            accepted
+        } catch (e: SecurityException) {
+            log("setBluetoothEnabled denied: ${e.message}")
+            false
         } catch (t: Throwable) {
             log("setBluetoothEnabled failed: ${t.message}")
             false

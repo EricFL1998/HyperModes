@@ -11,14 +11,10 @@ import java.util.List;
 
 /* JADX INFO: loaded from: classes3.dex */
 class PolarisGeofenceServiceImpl implements PolarisGeofenceService {
-    private static PolarisGeofenceServiceImpl manager;
-    private final String TAG = "MiGeofenceServiceImpl";
-    private String callPackageName;
-    private Context context;
-    private IMiGeoManagerService miGeoManagerService;
+    private final String callPackageName;
+    private final IMiGeoManagerService miGeoManagerService;
 
-    private PolarisGeofenceServiceImpl(Context context, IMiGeoManagerService iMiGeoManagerService) {
-        this.context = context;
+    PolarisGeofenceServiceImpl(Context context, IMiGeoManagerService iMiGeoManagerService) {
         this.miGeoManagerService = iMiGeoManagerService;
         this.callPackageName = context.getPackageName();
     }
@@ -34,22 +30,6 @@ class PolarisGeofenceServiceImpl implements PolarisGeofenceService {
         if (miGeofence.getLatitude() > 90.0d || miGeofence.getLatitude() < -90.0d || miGeofence.getLongitude() > 180.0d || miGeofence.getLongitude() < -180.0d || miGeofence.getRadius() <= 0) {
             throw new PolarisException("Exception -->: illegal parameters!");
         }
-    }
-
-    public static synchronized PolarisGeofenceServiceImpl getInstance(Context context, IMiGeoManagerService iMiGeoManagerService) {
-        try {
-            PolarisGeofenceServiceImpl polarisGeofenceServiceImpl = manager;
-            if (polarisGeofenceServiceImpl == null) {
-                manager = new PolarisGeofenceServiceImpl(context, iMiGeoManagerService);
-            } else {
-                polarisGeofenceServiceImpl.context = context;
-                polarisGeofenceServiceImpl.miGeoManagerService = iMiGeoManagerService;
-                polarisGeofenceServiceImpl.callPackageName = context.getPackageName();
-            }
-        } catch (Throwable th) {
-            throw th;
-        }
-        return manager;
     }
 
     @Override // com.xiaomi.gnss.polaris.sdk.geofence.PolarisGeofenceService

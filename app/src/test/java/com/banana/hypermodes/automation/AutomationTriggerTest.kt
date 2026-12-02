@@ -89,4 +89,17 @@ class AutomationTriggerTest {
         assertEquals(1, triggered.count { it.isTriggerBlock() })
         assertTrue(triggered.first().isTriggerBlock())
     }
+
+    @Test
+    fun `connection changes require a baseline and match in both directions`() {
+        val connected = AutomationTriggerState(true, mapOf("wifi" to true), true)
+        val disconnected = AutomationTriggerState(true, mapOf("wifi" to false), true)
+        val unavailable = AutomationTriggerState(false, emptyMap(), true)
+
+        assertTrue(connected.changedConnections(null).isEmpty())
+        assertTrue(connected.changedConnections(connected).isEmpty())
+        assertTrue(connected.changedConnections(unavailable).isEmpty())
+        assertEquals(setOf("wifi"), connected.changedConnections(disconnected))
+        assertEquals(setOf("wifi"), disconnected.changedConnections(connected))
+    }
 }

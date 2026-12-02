@@ -7,8 +7,6 @@ import android.util.Log
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.proxy.PolarisProxyContract
 import com.banana.hypermodes.systemserver.config.ComplexTrigger
-import com.banana.hypermodes.systemserver.trigger.GeofenceEvent
-import com.xiaomi.gnss.polaris.geofence.MiGeofence
 
 /**
  * Client for PolarisProxyProvider.
@@ -16,10 +14,7 @@ import com.xiaomi.gnss.polaris.geofence.MiGeofence
  * 
  * Thread-safe implementation with proper connection state caching.
  */
-class PolarisProxyClient(
-    private val context: Context,
-    private val callback: (String, String, GeofenceEvent) -> Unit
-) {
+class PolarisProxyClient(private val context: Context) {
     private val contentUri = Uri.parse("content://${PolarisProxyContract.AUTHORITY}")
     private var desiredById: Map<String, PolarisFenceSpec> = emptyMap()
     private var liveById: Map<String, PolarisFenceSpec> = emptyMap()
@@ -115,13 +110,7 @@ class PolarisProxyClient(
                 triggerId = triggerId,
                 latitude = config.latitude,
                 longitude = config.longitude,
-                radiusMeters = config.radius,
-                transitionType = when (config.transition) {
-                    "ARRIVE" -> MiGeofence.TRANSITION_TYPE_ENTER
-                    "LEAVE" -> MiGeofence.TRANSITION_TYPE_EXIT
-                    else -> MiGeofence.TRANSITION_TYPE_ENTER
-                },
-                confidence = MiGeofence.CONFIDENCE_HIGH
+                radiusMeters = config.radius
             )
         }
 
@@ -311,16 +300,7 @@ class PolarisProxyClient(
         return connected
     }
 
-    // Public method for PolarisCallbackReceiver to call when event arrives
-    fun onGeofenceEvent(modeId: String, triggerId: String, event: GeofenceEvent) {
-        HyperLog.i(TAG, "Geofence event received from Polaris: mode=$modeId, trigger=$triggerId, event=$event")
-        callback(modeId, triggerId, event)
-    }
-    
-    /**
-     * Build fence ID with proper encoding to handle IDs containing underscores.
-     * Format: hypermodes_{base64(modeId)}_{base64(triggerId)}
-     */
+    /** The group key can contain underscores; the location ID is a UUID. */
     private fun buildFenceId(modeId: String, triggerId: String): String {
         return "${PolarisContract.FENCE_PREFIX}${modeId}_$triggerId"
     }

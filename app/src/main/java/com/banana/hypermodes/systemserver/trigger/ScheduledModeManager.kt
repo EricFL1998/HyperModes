@@ -141,7 +141,7 @@ class ScheduledModeManager(
         }
 
         scheduleAlarm(mode.id, startTime, repeatDays, isStart = true)
-        scheduleAlarm(mode.id, endTime, repeatDays, isStart = false)
+        scheduleAlarm(mode.id, endTime, ModeScheduleWindow.endDays(startTime, endTime, repeatDays), isStart = false)
     }
 
     /**
@@ -183,7 +183,8 @@ class ScheduledModeManager(
         }
 
         scheduleAlarm(mode.id, trigger.startTime, repeatDays, isStart = true, alarmKey = alarmKey)
-        scheduleAlarm(mode.id, trigger.endTime, repeatDays, isStart = false, alarmKey = alarmKey)
+        val endDays = ModeScheduleWindow.endDays(trigger.startTime, trigger.endTime, repeatDays)
+        scheduleAlarm(mode.id, trigger.endTime, endDays, isStart = false, alarmKey = alarmKey)
     }
 
     /**
@@ -217,54 +218,66 @@ class ScheduledModeManager(
             val isTimeTrigger = alarmKey != modeId
 
             // Create listener that runs in system_server
-            val listener = AlarmManager.OnAlarmListener {
-                log("Alarm triggered: $tag")
-                try {
-                    // Safety check: is the engine still running and is the package still installed?
-                    if (engine.getLifecycleState() == RoutineCoreEngine.LifecycleState.REMOVED) {
-                        log("Skipping alarm: engine is REMOVED")
-                        return@OnAlarmListener
-                    }
-
-                    if (!isPackageInstalled(context, com.banana.hypermodes.protocol.Protocol.MODULE_PACKAGE)) {
-                        when (PackagePresencePolicy.onMissingPackage(engine.getLifecycleState())) {
-                            PackagePresencePolicy.MissingPackageAction.SHUTDOWN -> {
-                                log("Skipping alarm: package not installed, requesting engine shutdown")
-                                engine.shutdownForPackageRemoval()
-                            }
-                            PackagePresencePolicy.MissingPackageAction.SKIP_ONLY -> {
-                                log("Skipping alarm: package temporarily unavailable during replacement")
-                            }
-                            PackagePresencePolicy.MissingPackageAction.ALLOW -> Unit
+            val listener = object : AlarmManager.OnAlarmListener {
+                override fun onAlarm() {
+                    if (scheduledAlarms[tag] !== this) return
+                    log("Alarm triggered: $tag")
+                    try {
+                        // Safety check: is the engine still running and is the package still installed?
+                        if (engine.getLifecycleState() == RoutineCoreEngine.LifecycleState.REMOVED) {
+                            log("Skipping alarm: engine is REMOVED")
+                            return
                         }
-                        return@OnAlarmListener
-                    }
 
-                    if (isStart) {
-                        // Check if mode was manually dismissed in this period
-                        // periodStartTime is the time when this alarm fires (start of new period)
-                        if (engine.isDismissedInCurrentPeriod(modeId, nextOccurrence)) {
-                            log("Mode $modeId was dismissed in current period, skipping auto-activation")
+                        if (!isPackageInstalled(context, com.banana.hypermodes.protocol.Protocol.MODULE_PACKAGE)) {
+                            when (PackagePresencePolicy.onMissingPackage(engine.getLifecycleState())) {
+                                PackagePresencePolicy.MissingPackageAction.SHUTDOWN -> {
+                                    log("Skipping alarm: package not installed, requesting engine shutdown")
+                                    engine.shutdownForPackageRemoval()
+                                }
+                                PackagePresencePolicy.MissingPackageAction.SKIP_ONLY -> {
+                                    log("Skipping alarm: package temporarily unavailable during replacement")
+                                }
+                                PackagePresencePolicy.MissingPackageAction.ALLOW -> Unit
+                            }
+                            return
+                        }
+
+                        if (isStart) {
+                            // Check if mode was manually dismissed in this period
+                            // periodStartTime is the time when this alarm fires (start of new period)
+                            if (engine.isDismissedInCurrentPeriod(modeId, nextOccurrence)) {
+                                log("Mode $modeId was dismissed in current period, skipping auto-activation")
+                            } else {
+                                // Clear any old dismiss record since this is a new period
+                                engine.clearDismissRecord(modeId)
+                                if (isTimeTrigger) {
+                                    engine.onTimeTriggerFired(modeId)
+                                } else {
+                                    engine.activateMode(modeId)
+                                }
+                            }
                         } else {
-                            // Clear any old dismiss record since this is a new period
-                            engine.clearDismissRecord(modeId)
+                            // End alarm: automatic deactivation, not user dismiss
                             if (isTimeTrigger) {
                                 engine.onTimeTriggerFired(modeId)
                             } else {
-                                engine.activateMode(modeId)
+                                engine.deactivateMode(modeId, isManualDismiss = false)
                             }
                         }
-                    } else {
-                        // End alarm: automatic deactivation, not user dismiss
-                        if (isTimeTrigger) {
-                            engine.onTimeTriggerFired(modeId)
-                        } else {
-                            engine.deactivateMode(modeId, isManualDismiss = false)
+                    } catch (e: Exception) {
+                        log("Failed to ${if (isStart) "activate" else "deactivate"} mode $modeId: ${e.message}")
+                        e.printStackTrace()
+                    } finally {
+                        // Activation can synchronously replace all schedules. Rearm only
+                        // if the firing listener still owns this alarm slot.
+                        if (scheduledAlarms[tag] === this) {
+                            scheduledAlarms.remove(tag)
+                            if (engine.getLifecycleState() != RoutineCoreEngine.LifecycleState.REMOVED) {
+                                scheduleAlarm(modeId, time, repeatDays, isStart, alarmKey)
+                            }
                         }
                     }
-                } catch (e: Exception) {
-                    log("Failed to ${if (isStart) "activate" else "deactivate"} mode $modeId: ${e.message}")
-                    e.printStackTrace()
                 }
             }
 
@@ -332,52 +345,12 @@ class ScheduledModeManager(
      * @param repeatDays List of days (1=Monday, 7=Sunday)
      * @return true if current time is within the schedule
      */
-    private fun isCurrentlyInSchedule(startTime: String, endTime: String, repeatDays: List<Int>): Boolean {
-        val startParsed = parseTime(startTime) ?: return false
-        val endParsed = parseTime(endTime) ?: return false
-        val (startHour, startMinute) = startParsed
-        val (endHour, endMinute) = endParsed
-
-        val now = Calendar.getInstance()
-        val currentMinutes = now[Calendar.HOUR_OF_DAY] * 60 + now[Calendar.MINUTE]
-        val startMinutes = startHour * 60 + startMinute
-        val endMinutes = endHour * 60 + endMinute
-
-        // Convert current day to our format (1=Monday, 7=Sunday)
-        val dayOfWeek = now.get(Calendar.DAY_OF_WEEK)
-        val currentDay = if (dayOfWeek == Calendar.SUNDAY) 7 else dayOfWeek - 1
-
-        // Check if current day is in repeat days
-        if (!repeatDays.contains(currentDay)) {
-            // For cross-day schedules, also check if we're in the "end" portion from yesterday
-            if (currentMinutes in 0..<endMinutes && endMinutes < startMinutes) {
-                // We're in the early morning portion, check if yesterday is in repeat days
-                val yesterday = if (currentDay == 1) 7 else currentDay - 1
-                if (!repeatDays.contains(yesterday)) {
-                    return false
-                }
-            } else {
-                return false
-            }
-        }
-
-        // Check if current time is within the range
-        return if (endMinutes < startMinutes) {
-            // Cross-day schedule (e.g., 22:00-07:00)
-            currentMinutes >= startMinutes || currentMinutes < endMinutes
-        } else {
-            // Same-day schedule (e.g., 09:00-17:00)
-            currentMinutes >= startMinutes && currentMinutes < endMinutes
-        }
-    }
+    private fun isCurrentlyInSchedule(startTime: String, endTime: String, repeatDays: List<Int>): Boolean =
+        ModeScheduleWindow.contains(startTime, endTime, repeatDays)
 
     private fun parseTime(time: String): Pair<Int, Int>? {
-        val parts = time.split(":")
-        if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
-        if (hour !in 0..23 || minute !in 0..59) return null
-        return hour to minute
+        val minutes = ModeScheduleWindow.minuteOfDay(time) ?: return null
+        return minutes / 60 to minutes % 60
     }
 
     /**

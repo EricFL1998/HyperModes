@@ -121,6 +121,9 @@ class WifiTriggerManager(
             }
             
             ssid
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Current SSID access denied", e)
+            null
         } catch (e: Exception) {
             Log.e(TAG, "Error getting current SSID: ${e.message}")
             null

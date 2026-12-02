@@ -1,5 +1,6 @@
 package com.banana.hypermodes.systemserver.executor
 
+import android.annotation.SuppressLint
 import android.app.WallpaperManager
 import android.content.Context
 import android.os.Environment
@@ -132,50 +133,27 @@ class WallpaperController(private val context: Context) {
      * 只是把系统状态临时切到该样式供编辑器加载。
      */
     fun prepareForEdit(item: WallpaperItemConfig) {
-        try {
-            log("prepareForEdit: which=${item.which} imagePath=${item.imagePath} sysImagePath=${item.sysImagePath} hasJson=${!item.lockscreenJson.isNullOrEmpty()}")
-            if (item.which == 2) {
-                // 锁屏：样式 JSON + 壁纸 + 主体蒙版
-                if (!item.lockscreenJson.isNullOrEmpty()) {
-                    // 预置后编辑器从"保存的样式"开始，必须把景深蒙版路径
-                    // 指到模板目录，否则编辑器/系统读不到 subject_mask 而丢失景深。
-                   val json = rewriteSubjectPath(item.lockscreenJson, subjectMaskFile)
-                    stageLockscreenStyle(json, item.templateEditorJson)
-                }
-                if (!item.imagePath.isNullOrEmpty()) {
-                    val src = resolveReadableSource(item.sysImagePath, item.imagePath)
-                    if (src != null) {
-                        setWallpaperStream(src, WallpaperManager.FLAG_LOCK)
-                    } else {
-                        log("prepareForEdit lock: no readable wallpaper source")
-                    }
-                }
-                if (!item.sysSubjectMaskPath.isNullOrEmpty()) {
-                    val src = File(item.sysSubjectMaskPath)
-                    if (src.exists()) {
-                        copyFile(src, subjectMaskFile)
-                        log("prepareForEdit lock: wrote subject mask to $subjectMaskFile")
-                    }
-                }
-                item.effectType?.let { putSecureInt(KEY_WALLPAPER_EFFECT_2, it) }
-                log("prepareForEdit: staged lock item for editor")
-            } else {
-                // 桌面：壁纸 + 滚动/特效键
-                if (!item.imagePath.isNullOrEmpty()) {
-                    val src = resolveReadableSource(item.sysImagePath, item.imagePath)
-                    if (src != null) {
-                        setWallpaperStream(src, WallpaperManager.FLAG_SYSTEM)
-                    } else {
-                        log("prepareForEdit desktop: no readable wallpaper source")
-                    }
-                }
-                item.scrollEnabled?.let { putSecureInt(KEY_DESKTOP_SCROLL, if (it) 1 else 0) }
-                item.effectType?.let { putSecureInt(KEY_WALLPAPER_EFFECT_1, it) }
-                putSecure(KEY_WALLPAPER_CHANGED, "com.android.thememanager")
-                log("prepareForEdit: staged desktop item for editor")
+        val source = if (item.sysImagePath.isNullOrEmpty() && item.imagePath.isNullOrEmpty()) {
+            null
+        } else {
+            resolveReadableSource(item.sysImagePath, item.imagePath)
+                ?: throw java.io.IOException("Could not read the staged wallpaper")
+        }
+        if (item.which == WallpaperManager.FLAG_LOCK) {
+            if (!item.lockscreenJson.isNullOrEmpty()) {
+                val json = rewriteSubjectPath(item.lockscreenJson, subjectMaskFile)
+                stageLockscreenStyle(json, item.templateEditorJson)
             }
-        } catch (e: Exception) {
-            log("prepareForEdit failed: ${e.message}")
+            source?.let { setWallpaperStream(it, WallpaperManager.FLAG_LOCK) }
+            item.sysSubjectMaskPath?.let { path ->
+                File(path).takeIf { it.exists() }?.let { copyFile(it, subjectMaskFile) }
+            }
+            item.effectType?.let { putSecureInt(KEY_WALLPAPER_EFFECT_2, it) }
+        } else {
+            source?.let { setWallpaperStream(it, WallpaperManager.FLAG_SYSTEM) }
+            item.scrollEnabled?.let { putSecureInt(KEY_DESKTOP_SCROLL, if (it) 1 else 0) }
+            item.effectType?.let { putSecureInt(KEY_WALLPAPER_EFFECT_1, it) }
+            putSecure(KEY_WALLPAPER_CHANGED, "com.android.thememanager")
         }
     }
 
@@ -233,6 +211,7 @@ class WallpaperController(private val context: Context) {
         }
     }
 
+    @SuppressLint("MissingPermission") // Wallpaper changes run in system_server with SET_WALLPAPER.
     private fun restoreLock() {
         // 0. 还原息屏样式设置（涂鸦样式应用后系统会切传统 AOD）
         restoreAodStyle()
@@ -354,6 +333,7 @@ class WallpaperController(private val context: Context) {
         log("apply desktop: done (image=${!item.imagePath.isNullOrEmpty()})")
     }
 
+    @SuppressLint("MissingPermission") // Wallpaper changes run in system_server with SET_WALLPAPER.
     private fun restoreDesktop() {
         File(desktopBackupDir, desktopOrigFile.name).takeIf { it.exists() }?.let { backup ->
             setWallpaperStream(backup, WallpaperManager.FLAG_SYSTEM)
@@ -381,6 +361,7 @@ class WallpaperController(private val context: Context) {
      * 若目标内容与系统当前壁纸一致则跳过写入，避免每次切换样式都
      * 重新 setStream 导致系统"最近使用"壁纸历史无限增长。
      */
+    @SuppressLint("MissingPermission") // Wallpaper changes run in system_server with SET_WALLPAPER.
     private fun setWallpaperStream(src: File, which: Int) {
         if (sameAsCurrent(src, which)) {
             log("setWallpaperStream: skip (content identical, which=$which)")

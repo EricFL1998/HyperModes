@@ -62,7 +62,7 @@ fun EditModeDialog(
     mode: Mode,
     isNew: Boolean = false,
     onDismissRequest: () -> Unit,
-    onDone: (Mode) -> Unit
+    onDone: (Mode) -> Boolean
 ) {
     val focusManager = LocalFocusManager.current
     val initialName = if (isNew) "" else localizedModeName(mode)
@@ -180,12 +180,12 @@ fun EditModeDialog(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 12.dp),
                 colors = ButtonDefaults.textButtonColorsPrimary(),
                 onClick = {
-                    onDone(mode.copy(
+                    val updated = mode.copy(
                         name = nameState.text.toString().trim().ifEmpty { mode.name },
                         icon = icon,
                         statusIcon = ModeIconMapper.getStatusBarIcon(icon)
-                    ))
-                    onDismissRequest()
+                    )
+                    if (onDone(updated)) onDismissRequest()
                 }
             )
         }

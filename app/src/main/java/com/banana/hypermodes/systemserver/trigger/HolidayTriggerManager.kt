@@ -87,7 +87,11 @@ class HolidayTriggerManager(
 
     /** 立即按当前日期评估所有配置并上报。 */
     fun check() {
-        val snapshot = synchronized(lock) { configs }
+        val snapshot = synchronized(lock) {
+            if (isReleased || configs.isEmpty()) return
+            configs
+        }
+        HolidayCalendar.refreshIfStale(context)
         val now = Calendar.getInstance()
         val isHoliday = HolidayCalendar.isHoliday(now)
         snapshot.forEach { (triggerKey, kind) ->

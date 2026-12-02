@@ -7,14 +7,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
-import android.os.Handler
-import android.os.Looper
-import android.util.Log
 import com.banana.hypermodes.utils.HyperLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 自动化触发引擎（应用进程内第一版）。
@@ -30,13 +30,11 @@ class AutomationTriggerEngine(private val context: Context) {
     private val appContext = context.applicationContext
     private val executor = AutomationExecutor(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val handler = Handler(Looper.getMainLooper())
-
-    /** automationId -> 上次评估时触发条件是否满足（用于边沿检测）。 */
-    private val triggerStates = mutableMapOf<String, Boolean>()
+    private val triggerStates = mutableMapOf<String, AutomationTriggerState>()
+    private val evaluationMutex = Mutex()
     private val lock = Any()
 
-    private var started = false
+    @Volatile private var started = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -71,7 +69,6 @@ class AutomationTriggerEngine(private val context: Context) {
 
     fun start() {
         if (started) return
-        started = true
         // 收集意图触发的 action，动态注册监听
         intentActions = collectIntentActions()
         val filter = IntentFilter().apply {
@@ -87,7 +84,8 @@ class AutomationTriggerEngine(private val context: Context) {
             addAction(ConnectivityManager.CONNECTIVITY_ACTION)
             intentActions.forEach { addAction(it) }
         }
-        appContext.registerReceiver(receiver, filter)
+        appContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        started = true
         log("触发引擎已启动")
         // 启动时评估一次（应用启动/屏幕亮起等场景）
         evaluateAll()
@@ -112,23 +110,17 @@ class AutomationTriggerEngine(private val context: Context) {
         return actions
     }
 
-    /** 收到匹配意图：设置 pendingIntentAction 并直接执行对应自动化（事件触发，不走边沿检测）。 */
+    /** 收到匹配意图时直接执行对应自动化（事件触发，不走边沿检测）。 */
     private fun handleIntentTrigger(action: String) {
         val automations = runCatching {
             AutomationStore.load(appContext).filter { it.enabled }
         }.getOrDefault(emptyList())
         for (automation in automations) {
-            val hasMatching = automation.blocks.any { block ->
-                block.type is BlockType.TriggerIntent &&
-                    block.stringParam("action") == action
-            }
-            if (!hasMatching) continue
+            if (!automation.blocks.hasIntentTrigger(action)) continue
             scope.launch {
-                executor.pendingIntentAction = action
                 val result = runCatching {
-                    executor.execute(automation.blocks)
+                    executor.execute(automation.blocks, event = AutomationEvent.IntentReceived(action))
                 }.getOrNull()
-                executor.pendingIntentAction = null
                 log("意图触发执行结果：${result?.success} ${result?.message}")
             }
         }
@@ -138,6 +130,7 @@ class AutomationTriggerEngine(private val context: Context) {
         if (!started) return
         started = false
         runCatching { appContext.unregisterReceiver(receiver) }
+        scope.coroutineContext.cancelChildren()
         synchronized(lock) { triggerStates.clear() }
         log("触发引擎已停止")
     }
@@ -146,31 +139,40 @@ class AutomationTriggerEngine(private val context: Context) {
      * 重新评估所有启用自动化的触发条件，边沿触发执行。
      */
     fun evaluateAll() {
-        val automations = AutomationStore.load(appContext).filter { it.enabled }
-        for (automation in automations) {
-            if (automation.blocks.none { it.isTriggerBlock() }) continue // 全局自动化不自动执行
-            scope.launch {
-                val met = runCatching {
-                    executor.evaluateTrigger(automation.blocks)
-                }.getOrDefault(false)
-
-                val previous = synchronized(lock) {
-                    triggerStates[automation.id] ?: false
+        if (!started) return
+        scope.launch {
+            evaluationMutex.withLock {
+                val automations = AutomationStore.load(appContext).filter { automation ->
+                    automation.enabled && automation.blocks.any { it.isTriggerBlock() }
                 }
-                val risingEdge = met && !previous
-                synchronized(lock) {
-                    triggerStates[automation.id] = met
-                }
-
-                if (risingEdge) {
-                    log("触发条件满足：${automation.name}（${automation.id}），开始执行")
-                    val result = runCatching {
-                        executor.execute(automation.blocks)
-                    }.getOrNull()
-                    log("自动化执行结果：${result?.success} ${result?.message}")
+                val activeIds = automations.mapTo(mutableSetOf()) { it.id }
+                synchronized(lock) { triggerStates.keys.retainAll(activeIds) }
+                for (automation in automations) {
+                    val state = runCatching { executor.evaluateTriggerState(automation.blocks) }.getOrNull() ?: continue
+                    val previous = synchronized(lock) {
+                        if (!started) return@withLock
+                        triggerStates.put(automation.id, state)
+                    }
+                    val changed = state.changedConnections(previous)
+                    val shouldRun = state.matches && if (state.hasConnectionChangeTrigger) {
+                        changed.isNotEmpty()
+                    } else {
+                        previous?.matches != true
+                    }
+                    if (shouldRun) launch {
+                        log("触发条件满足：${automation.name}（${automation.id}），开始执行")
+                        val event = if (changed.isEmpty()) null else AutomationEvent.ConnectionChanged(changed)
+                        val result = runCatching { executor.execute(automation.blocks, event = event) }.getOrNull()
+                        log("自动化执行结果：${result?.success} ${result?.message}")
+                    }
                 }
             }
         }
+    }
+
+    private fun List<AutomationBlock>.hasIntentTrigger(action: String): Boolean = any { block ->
+        (block.type == BlockType.TriggerIntent && block.stringParam("action") == action) ||
+            block.children.hasIntentTrigger(action) || block.elseChildren.hasIntentTrigger(action)
     }
 
     private fun log(msg: String) {

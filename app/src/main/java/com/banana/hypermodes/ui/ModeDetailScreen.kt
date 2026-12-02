@@ -11,18 +11,15 @@ import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
 import android.bluetooth.BluetoothManager
+import android.app.WallpaperManager
 import android.content.Context
-import android.content.pm.PackageManager
-import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.Log
+import android.widget.Toast
 import com.banana.hypermodes.utils.HyperLog
 import android.graphics.Canvas
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,16 +33,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.banana.hypermodes.R
@@ -63,7 +55,6 @@ import com.banana.hypermodes.ui.components.HolidayTriggerPickerDialog
 import com.banana.hypermodes.ui.components.NfcTriggerPickerDialog
 import com.banana.hypermodes.ui.components.WallpaperOverviewCard
 import java.io.File
-import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
@@ -191,26 +182,6 @@ private fun desktopItemChanged(before: WallpaperSet?, now: WallpaperSet?): Boole
     return !sameImageFile(a.imagePath, b.imagePath)
 }
 
-/**
- * 把模式已保存的壁纸图复制到 App 缓存目录作为"编辑前基线"。
- * 编辑后的捕获会覆盖模式目录里的同名文件（imagePath 不变、内容变），
- * 若基线直接引用原路径，编辑前后的比较会读到同一个新文件而永远判为"未修改"，
- * 导致只换壁纸不换样式时保存不了新壁纸、预览不更新。复制到临时文件后
- * 比较的是编辑前的旧内容。
- */
-private fun copyBaselineItem(context: Context, item: WallpaperItem?): WallpaperItem? {
-    val srcPath = item?.imagePath ?: return item
-    val src = File(srcPath)
-    if (!src.exists()) return item
-    val tmp = File(context.cacheDir, "wp_baseline_" + src.name)
-    return runCatching {
-        src.inputStream().use { input ->
-            tmp.outputStream().use { output -> input.copyTo(output) }
-        }
-        item.copy(imagePath = tmp.absolutePath)
-    }.getOrDefault(item)
-}
-
 private fun sameImageFile(p1: String?, p2: String?): Boolean {
     if (p1 == null || p2 == null) return p1 == p2
     val f1 = File(p1)
@@ -260,7 +231,7 @@ private fun decodeSampled(file: File, maxSide: Int): Bitmap? {
 }
 
 @Composable
-fun ModeDetailScreen(
+internal fun ModeDetailScreen(
     mode: Mode,
     onBack: () -> Unit,
     onOpenDisplayOptions: (Mode) -> Unit,
@@ -276,28 +247,36 @@ fun ModeDetailScreen(
     onOpenDeviceControl: (Mode) -> Unit,
     onOpenDrivingDetect: (Mode) -> Unit,
     /** caller: "lock" 或 "desktop"，用于进入对应的自定义界面。 */
-    onOpenWallpaper: (Mode, String) -> Unit,
+    onOpenWallpaper: (Mode, String) -> Boolean,
     onRename: (Mode) -> Unit,
     onDelete: (Mode) -> Unit,
-    onSave: (Mode) -> Unit,
+    onSave: (Mode) -> Boolean,
     showEditDialog: Boolean,
     modeToEdit: Mode?,
     isCreatingNewMode: Boolean,
     onDismissEdit: () -> Unit,
-    isAddingToCompound: Boolean,
-    onIsAddingToCompoundChange: (Boolean) -> Unit,
+    compoundTriggerDraft: CompoundTriggerDraft?,
+    onCompoundTriggerDraftChange: (CompoundTriggerDraft?) -> Unit,
     showCompoundTriggerDialog: Boolean,
     onShowCompoundTriggerDialogChange: (Boolean) -> Unit,
-    pendingCompoundTrigger: ModeTrigger?,
-    onPendingCompoundTriggerConsumed: () -> Unit,
-    editingCompoundTriggers: List<ModeTrigger>,
-    onEditingCompoundTriggersChange: (List<ModeTrigger>) -> Unit,
-
-    onDoneEdit: (Mode) -> Unit
+    onDoneEdit: (Mode) -> Boolean
 ) {
     BackHandler(onBack = onBack)
-    var editedMode by remember(mode) { mutableStateOf(mode) }
+    var editedMode by remember(mode.id) { mutableStateOf(mode) }
     val context = LocalContext.current
+    LaunchedEffect(mode) {
+        val bedtimeSchedule = DeskClockState.schedule.takeIf { mode.id == "bedtime" }
+        editedMode = if (bedtimeSchedule != null) {
+            mode.copy(settings = mode.settings.copy(schedule = bedtimeSchedule))
+        } else {
+            mode
+        }
+    }
+    fun saveModeChange(updated: Mode): Boolean {
+        if (!onSave(updated)) return false
+        editedMode = updated
+        return true
+    }
 
     // Resolve bonded-device names for display; falls back to the raw MAC when
     // unpaired or BLUETOOTH_CONNECT is denied.
@@ -331,111 +310,116 @@ fun ModeDetailScreen(
     var wallpaperRefreshTick by remember(mode.id) { mutableIntStateOf(0) }
     // 预置已保存壁纸到系统（setStream 重新裁剪）耗时，期间显示加载遮罩并防止重复点击
     var isPreparingWallpaper by remember(mode.id) { mutableStateOf(false) }
-    // 快照新鲜度跟踪：页面重新可见（进入 / ON_RESUME）后旧快照一律视为过期，
-    // 必须重新捕获成功才可作为编辑基线/恢复依据；磁盘缓存仅供即时预览。
-    var wallpaperVisibleSince by remember(mode.id) { mutableLongStateOf(0L) }
-    var wallpaperFreshAt by remember(mode.id) { mutableLongStateOf(0L) }
-    var wallpaperCapturing by remember(mode.id) { mutableStateOf(false) }
-    LaunchedEffect(mode.id) {
-        wallpaperVisibleSince = System.currentTimeMillis()
-        // 先用上次缓存的预览立即显示，避免每次进详情页都等 1-2s 跨进程拉取
-        systemWallpaper = WallpaperSnapshotBridge.readCachedCurrent(context)
-        // 后台刷新最新快照
-        wallpaperCapturing = true
+    var isPagePresent by remember(mode.id) { mutableStateOf(true) }
+
+    fun refreshWallpaperPreview() {
         WallpaperSnapshotBridge.captureCurrent(context) { snapshot ->
-            wallpaperCapturing = false
             if (snapshot != null) {
                 systemWallpaper = snapshot
-                wallpaperFreshAt = System.currentTimeMillis()
                 wallpaperRefreshTick++
             }
         }
     }
 
+    fun restoreWallpaperAfterEdit() {
+        val baseline = preEditSystem
+        preEditSystem = null
+        beforeWallpaper = null
+        restoreEditSystem(context, baseline) {
+            isPreparingWallpaper = false
+            if (isPagePresent) refreshWallpaperPreview()
+        }
+    }
+
+    fun startWallpaperEdit(caller: String, which: Int) {
+        if (isPreparingWallpaper || pendingWallpaperCapture) return
+        isPreparingWallpaper = true
+        WallpaperSnapshotBridge.capture(context, editedMode.id) { baseline ->
+            if (!isPagePresent || baseline?.lock == null || baseline.desktop == null) {
+                isPreparingWallpaper = false
+                if (isPagePresent) {
+                    Toast.makeText(
+                        context, R.string.wallpaper_edit_error, Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return@capture
+            }
+
+            preEditSystem = baseline
+            val configured = editedMode.settings.wallpaper
+            val staged = WallpaperSet(
+                lock = configured?.lock?.takeIf {
+                    !it.lockscreenJson.isNullOrEmpty() || !it.imagePath.isNullOrEmpty()
+                } ?: baseline.lock,
+                desktop = configured?.desktop?.takeIf { !it.imagePath.isNullOrEmpty() } ?: baseline.desktop
+            )
+            beforeWallpaper = staged
+            WallpaperSnapshotBridge.prepareEditSet(context, staged, which) { prepared ->
+                if (prepared && isPagePresent && onOpenWallpaper(editedMode, caller)) {
+                    pendingWallpaperCapture = true
+                    isPreparingWallpaper = false
+                } else {
+                    if (isPagePresent) {
+                        Toast.makeText(
+                            context, R.string.wallpaper_edit_error, Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    restoreWallpaperAfterEdit()
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(mode.id) {
+        systemWallpaper = WallpaperSnapshotBridge.readCachedCurrent(context)
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, mode.id) {
+        isPagePresent = true
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (pendingWallpaperCapture) {
-                    pendingWallpaperCapture = false
-                    WallpaperSnapshotBridge.capture(context, editedMode.id) { snapshot ->
-                        // 与打开前的系统快照逐子项对比：只保存用户实际修改的那一侧，
-                        // 未修改的子项保留原配置（不误配置成系统当前值）。
-                        val before = beforeWallpaper
-                        val lockChanged = snapshot != null && lockItemChanged(before, snapshot)
-                        val desktopChanged = snapshot != null && desktopItemChanged(before, snapshot)
-                        val anyChanged = lockChanged || desktopChanged
-                        if (snapshot != null && anyChanged) {
-                            val prevWallpaper = editedMode.settings.wallpaper
-                            val newWallpaper = WallpaperSet(
-                                lock = if (lockChanged) {
-                                    mergeSnapshotItem(snapshot.lock, prevWallpaper?.lock)
-                                } else {
-                                    prevWallpaper?.lock
-                                },
-                                desktop = if (desktopChanged) {
-                                    mergeSnapshotItem(snapshot.desktop, prevWallpaper?.desktop)
-                                } else {
-                                    prevWallpaper?.desktop
-                                }
-                            )
-                            val hasAny = newWallpaper.lock != null || newWallpaper.desktop != null
-                            editedMode = editedMode.copy(
-                                settings = editedMode.settings.copy(
-                                    wallpaper = if (hasAny) newWallpaper else null
-                                )
-                            )
-                            onSave(editedMode)
-                            // 模式已激活：预览底图同步为编辑后的最新系统状态（激活时模式样式本就应生效）
-                            if (editedMode.enabled) {
-                                systemWallpaper = snapshot
-                                wallpaperRefreshTick++
-                            }
-                        } else if (snapshot != null && editedMode.enabled) {
-                            // 没改变壁纸：跳过保存，但激活模式下仍刷新预览
-                            systemWallpaper = snapshot
-                            wallpaperRefreshTick++
-                        }
-                        // 编辑会话结束：模式未激活时只有真正修改了壁纸才需要恢复真实系统；
-                        // 没修改时官方编辑器不会改写系统壁纸，跳过恢复能避免不必要的 setStream。
-                        if (!editedMode.enabled) {
-                            if (anyChanged) {
-                                HyperLog.i("ModeDetailScreen", "edit done: restore real system (snapshot=${snapshot != null})")
-                                restoreEditSystem(context, preEditSystem) {
-                                    // 恢复完成后重新捕获真实系统刷新预览，保证预览与真实壁纸一致，
-                                    // 而不是直接信任 preEditSystem（恢复可能只成功了一半）。
-                                    WallpaperSnapshotBridge.captureCurrent(context) { snap ->
-                                        if (snap != null) systemWallpaper = snap
-                                        wallpaperRefreshTick++
-                                    }
-                                }
-                            } else {
-                                // 没修改也要刷新预览
-                                WallpaperSnapshotBridge.captureCurrent(context) { snap ->
-                                    if (snap != null) systemWallpaper = snap
-                                    wallpaperRefreshTick++
-                                }
-                            }
-                        }
-                    }
+            if (event != Lifecycle.Event.ON_RESUME) return@LifecycleEventObserver
+            if (!pendingWallpaperCapture) {
+                if (!isPreparingWallpaper) refreshWallpaperPreview()
+                return@LifecycleEventObserver
+            }
+
+            pendingWallpaperCapture = false
+            isPreparingWallpaper = true
+            WallpaperSnapshotBridge.capture(context, editedMode.id) { snapshot ->
+                val before = beforeWallpaper
+                val lockChanged = snapshot?.lock != null && lockItemChanged(before, snapshot)
+                val desktopChanged = snapshot?.desktop != null && desktopItemChanged(before, snapshot)
+                val saved = if (isPagePresent && snapshot != null && (lockChanged || desktopChanged)) {
+                    val previous = editedMode.settings.wallpaper
+                    val newWallpaper = WallpaperSet(
+                        lock = if (lockChanged) mergeSnapshotItem(snapshot.lock, previous?.lock)
+                            else previous?.lock,
+                        desktop = if (desktopChanged) mergeSnapshotItem(snapshot.desktop, previous?.desktop)
+                            else previous?.desktop
+                    )
+                    saveModeChange(editedMode.copy(settings = editedMode.settings.copy(wallpaper = newWallpaper)))
                 } else {
-                    // 非编辑会话返回（从系统设置/主题商店切回等）：刷新系统当前壁纸快照，
-                    // 让“初始壁纸预览图”能反映外部对真实壁纸的修改。
-                    wallpaperVisibleSince = System.currentTimeMillis()
-                    wallpaperCapturing = true
-                    WallpaperSnapshotBridge.captureCurrent(context) { snap ->
-                        wallpaperCapturing = false
-                        if (snap != null) {
-                            systemWallpaper = snap
-                            wallpaperFreshAt = System.currentTimeMillis()
-                            wallpaperRefreshTick++
-                        }
-                    }
+                    false
+                }
+
+                if (saved && editedMode.enabled) {
+                    preEditSystem = null
+                    beforeWallpaper = null
+                    isPreparingWallpaper = false
+                    refreshWallpaperPreview()
+                } else {
+                    // The editor stages wallpaper before launching and can exit without edits.
+                    // Restore the real system from the isolated pre-edit snapshot even on cancel.
+                    restoreWallpaperAfterEdit()
                 }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            isPagePresent = false
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     // v1.3 Trigger UI State - keyed by mode.id to reset when mode changes
@@ -447,24 +431,22 @@ fun ModeDetailScreen(
     var showHolidayPicker by remember(mode.id) { mutableStateOf(false) }
     var pendingStartTime by remember(mode.id) { mutableStateOf<Pair<Int, Int>?>(null) }
 
-    // v2.0 Complex Trigger State
     var showTriggerTypeDialog by remember(mode.id) { mutableStateOf(false) }
-    var editingCompoundName by remember(mode.id) { mutableStateOf<String?>(null) }
-    var editingGroupIndex by remember(mode.id) { mutableStateOf<Int?>(null) }
 
-    // Monitor for new triggers added via picker screens and convert to v2.0 trigger groups
-
-
-    // Handle pending compound trigger from picker
-    LaunchedEffect(pendingCompoundTrigger) {
-        pendingCompoundTrigger?.let { trigger ->
-            onEditingCompoundTriggersChange(editingCompoundTriggers + trigger)
-            onPendingCompoundTriggerConsumed()
-            onShowCompoundTriggerDialogChange(true)
-        }
+    fun returnToCompoundDraft() {
+        if (compoundTriggerDraft != null) onShowCompoundTriggerDialogChange(true)
     }
 
-
+    fun addTrigger(trigger: ModeTrigger) {
+        val draft = compoundTriggerDraft
+        if (draft != null) {
+            onCompoundTriggerDraftChange(draft.adding(listOf(trigger)))
+            onShowCompoundTriggerDialogChange(true)
+        } else {
+            val updated = editedMode.withStandaloneTriggers(listOf(trigger))
+            if (updated !== editedMode) saveModeChange(updated)
+        }
+    }
 
     // For bedtime: refresh the schedule from DeskClock when this screen opens,
     // and keep the UI in sync with whatever the Clock actually stores.
@@ -573,12 +555,18 @@ fun ModeDetailScreen(
                             )
                             .clickable {
                                 val enabled = !editedMode.enabled
-                                editedMode = editedMode.copy(enabled = enabled)
-                                if (enabled) {
+                                val accepted = if (enabled) {
                                     ModeControlBridge.activateMode(context, editedMode.id)
                                 } else {
                                     ModeControlBridge.deactivateMode(context, editedMode.id)
                                 }
+                                if (!accepted) {
+                                    Toast.makeText(
+                                        context, R.string.mode_change_error, Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@clickable
+                                }
+                                editedMode = editedMode.copy(enabled = enabled)
                                 // Bedtime's card mirrors the official DeskClock state,
                                 // which only settles after an async round trip through
                                 // system_server -> DeskClock -> back (seconds if the
@@ -587,7 +575,6 @@ fun ModeDetailScreen(
                                 if (editedMode.id == "bedtime") {
                                     DeskClockState.updateBedtimeActive(context, enabled)
                                 }
-                                onSave(editedMode)
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -615,10 +602,9 @@ fun ModeDetailScreen(
                     ScheduleCard(
                         schedule = editedMode.settings.schedule ?: ModeSchedule(),
                         onScheduleChange = { newSchedule ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(schedule = newSchedule)
-                            )
-                            onSave(editedMode)
+                            ))
                         }
                     )
                 }
@@ -700,10 +686,9 @@ fun ModeDetailScreen(
                             Switch(
                                 checked = editedMode.settings.drivingAutoDetect,
                                 onCheckedChange = { on ->
-                                    editedMode = editedMode.copy(
+                                    saveModeChange(editedMode.copy(
                                         settings = editedMode.settings.copy(drivingAutoDetect = on)
-                                    )
-                                    onSave(editedMode)
+                                    ))
                                 }
                             )
                         }
@@ -724,13 +709,12 @@ fun ModeDetailScreen(
                                 icon = "🎧",
                                 label = deviceNames[address] ?: address,
                                 onDelete = {
-                                    editedMode = editedMode.copy(
+                                    saveModeChange(editedMode.copy(
                                         settings = editedMode.settings.copy(
                                             drivingTargetDevices =
                                                 editedMode.settings.drivingTargetDevices - address
                                         )
-                                    )
-                                    onSave(editedMode)
+                                    ))
                                 }
                             )
                         }
@@ -778,21 +762,16 @@ fun ModeDetailScreen(
                     item(key = "trigger_group_$index") {
                         TriggerGroupCard(
                             group = group,
-                            groupIndex = index,
                             onRemove = {
-                                editedMode = editedMode.copy(
+                                saveModeChange(editedMode.copy(
                                     settings = editedMode.settings.copy(
                                         triggerGroups = editedMode.settings.triggerGroups.filterIndexed { i, _ -> i != index }
                                     )
-                                )
-                                onSave(editedMode)
+                                ))
                             },
-                            onLongClick = if (group is ModeTriggerGroup.Compound) {
+                            onEdit = if (group is ModeTriggerGroup.Compound) {
                                 {
-                                    // Long press on compound trigger opens edit dialog
-                                    editingGroupIndex = index
-                                    onEditingCompoundTriggersChange(group.triggers)
-                                    editingCompoundName = group.name
+                                    onCompoundTriggerDraftChange(CompoundTriggerDraft(group, index, group.triggers))
                                     onShowCompoundTriggerDialogChange(true)
                                 }
                             } else null,
@@ -835,165 +814,17 @@ fun ModeDetailScreen(
                 )
             }
             item {
-                // 把点击逻辑提取成具名局部函数，才能在基线不完整时递归重试。
-                fun openLockEditor() {
-                    if (isPreparingWallpaper) return
-                    pendingWallpaperCapture = true
-                    // 基线必须是"页面可见以来成功捕获过"的新鲜快照。磁盘缓存只用于
-                    // 即时预览，不能作基线：进入页/返回后 systemWallpaper 会先等于旧
-                    // 缓存，此刻点击编辑器会从旧快照开始编辑；用户未修改直接返回时
-                    // restoreEditSystem 还会把真实系统恢复成旧快照，抹掉外部新修改。
-                    // 快照不新鲜（为 null / 捕获进行中 / 页面可见后未成功捕获）时先
-                    // 强制捕获一次（遮罩覆盖等待）；捕获失败就放弃编辑，不用旧快照。
-                    val baselineNow = systemWallpaper
-                    if (baselineNow == null || wallpaperCapturing ||
-                        wallpaperFreshAt < wallpaperVisibleSince
-                    ) {
-                        isPreparingWallpaper = true
-                        WallpaperSnapshotBridge.captureCurrent(context) { fresh ->
-                            isPreparingWallpaper = false
-                            if (fresh != null) {
-                                systemWallpaper = fresh
-                                wallpaperFreshAt = System.currentTimeMillis()
-                                wallpaperRefreshTick++
-                                // 拿到新鲜基线后自动重新走编辑流程
-                                openLockEditor()
-                            } else {
-                                // 捕获失败：拿不到可信基线就放弃本次编辑，
-                                // 避免用旧快照预置/恢复，把真实系统改乱。
-                                pendingWallpaperCapture = false
-                            }
-                        }
-                        return
-                    }
-                    val baseline = baselineNow
-                    // 官方编辑器打开时会同时读取锁屏 + 桌面两侧；
-                    // 任一侧缺失都会在编辑后被重置为默认，因此基线必须完整。
-                    if (baseline.lock == null || baseline.desktop == null) {
-                        isPreparingWallpaper = true
-                        WallpaperSnapshotBridge.captureCurrent(context) { fresh ->
-                            isPreparingWallpaper = false
-                            if (fresh != null) {
-                                systemWallpaper = fresh
-                                wallpaperFreshAt = System.currentTimeMillis()
-                                wallpaperRefreshTick++
-                                // 数据完整后自动重新触发点击
-                                openLockEditor()
-                            } else {
-                                pendingWallpaperCapture = false
-                            }
-                        }
-                        return
-                    }
-                    // 记录编辑前真实系统状态（会话结束后恢复）
-                    preEditSystem = baseline
-                    val saved = editedMode.settings.wallpaper?.lock
-                    val hasSavedLock = saved != null && (
-                        !saved.lockscreenJson.isNullOrEmpty() ||
-                            !saved.imagePath.isNullOrEmpty()
-                        )
-                    val modeWallpaper = editedMode.settings.wallpaper
-                    val savedDesktop = modeWallpaper?.desktop
-                    val hasSavedDesktop = savedDesktop != null && !savedDesktop.imagePath.isNullOrEmpty()
-                    val editSet = WallpaperSet(
-                        lock = if (hasSavedLock) copyBaselineItem(context, saved) else baseline.lock,
-                        desktop = if (hasSavedDesktop) copyBaselineItem(context, savedDesktop) else baseline.desktop
-                    )
-                    beforeWallpaper = WallpaperSet(
-                        lock = if (hasSavedLock) copyBaselineItem(context, saved) else baseline.lock,
-                        desktop = if (hasSavedDesktop) copyBaselineItem(context, savedDesktop) else baseline.desktop
-                    )
-                    // 预置需 setStream 重新裁剪（耗时），期间显示加载遮罩。
-                    // 同时预置锁屏 + 桌面两侧，防止官方编辑器把另一侧重置为默认。
-                    isPreparingWallpaper = true
-                    WallpaperSnapshotBridge.prepareEditSet(context, editSet, which = 2) { ok ->
-                        isPreparingWallpaper = false
-                        if (ok) {
-                            onOpenWallpaper(editedMode, "lock")
-                        } else {
-                            // 预置失败：不打开编辑器，也不在返回时误捕获保存
-                            pendingWallpaperCapture = false
-                        }
-                    }
-                }
-                fun openDesktopEditor() {
-                    if (isPreparingWallpaper) return
-                    pendingWallpaperCapture = true
-                    // 同锁屏：基线必须是"页面可见以来成功捕获过"的新鲜快照，
-                    // 磁盘缓存只用于即时预览，不作基线/恢复依据。
-                    val baselineNow = systemWallpaper
-                    if (baselineNow == null || wallpaperCapturing ||
-                        wallpaperFreshAt < wallpaperVisibleSince
-                    ) {
-                        isPreparingWallpaper = true
-                        WallpaperSnapshotBridge.captureCurrent(context) { fresh ->
-                            isPreparingWallpaper = false
-                            if (fresh != null) {
-                                systemWallpaper = fresh
-                                wallpaperFreshAt = System.currentTimeMillis()
-                                wallpaperRefreshTick++
-                                openDesktopEditor()
-                            } else {
-                                pendingWallpaperCapture = false
-                            }
-                        }
-                        return
-                    }
-                    val baseline = baselineNow
-                    if (baseline.lock == null || baseline.desktop == null) {
-                        isPreparingWallpaper = true
-                        WallpaperSnapshotBridge.captureCurrent(context) { fresh ->
-                            isPreparingWallpaper = false
-                            if (fresh != null) {
-                                systemWallpaper = fresh
-                                wallpaperFreshAt = System.currentTimeMillis()
-                                wallpaperRefreshTick++
-                                openDesktopEditor()
-                            } else {
-                                pendingWallpaperCapture = false
-                            }
-                        }
-                        return
-                    }
-                    preEditSystem = baseline
-                    val saved = editedMode.settings.wallpaper?.desktop
-                    val hasSavedDesktop = saved != null && !saved.imagePath.isNullOrEmpty()
-                    val modeWallpaper = editedMode.settings.wallpaper
-                    val savedLock = modeWallpaper?.lock
-                    val hasSavedLock = savedLock != null && (
-                        !savedLock.lockscreenJson.isNullOrEmpty() ||
-                            !savedLock.imagePath.isNullOrEmpty()
-                        )
-                    val editSet = WallpaperSet(
-                        lock = if (hasSavedLock) copyBaselineItem(context, savedLock) else baseline.lock,
-                        desktop = if (hasSavedDesktop) copyBaselineItem(context, saved) else baseline.desktop
-                    )
-                    beforeWallpaper = WallpaperSet(
-                        lock = if (hasSavedLock) copyBaselineItem(context, savedLock) else baseline.lock,
-                        desktop = if (hasSavedDesktop) copyBaselineItem(context, saved) else baseline.desktop
-                    )
-                    isPreparingWallpaper = true
-                    WallpaperSnapshotBridge.prepareEditSet(context, editSet, which = 1) { ok ->
-                        isPreparingWallpaper = false
-                        if (ok) {
-                            onOpenWallpaper(editedMode, "desktop")
-                        } else {
-                            pendingWallpaperCapture = false
-                        }
-                    }
-                }
                 Box {
                     WallpaperOverviewCard(
                         wallpaper = editedMode.settings.wallpaper,
                         systemWallpaper = systemWallpaper,
                         refreshTick = wallpaperRefreshTick,
-                        onLockClick = ::openLockEditor,
-                        onDesktopClick = ::openDesktopEditor,
+                        onLockClick = { startWallpaperEdit("lock", WallpaperManager.FLAG_LOCK) },
+                        onDesktopClick = { startWallpaperEdit("desktop", WallpaperManager.FLAG_SYSTEM) },
                         onClear = {
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(wallpaper = null)
-                            )
-                            onSave(editedMode)
+                            ))
                             // 恢复初始后立即刷新系统当前壁纸，预览切到系统当前状态
                             WallpaperSnapshotBridge.captureCurrent(context) { snap ->
                                 if (snap != null) systemWallpaper = snap
@@ -1040,10 +871,9 @@ fun ModeDetailScreen(
                             subtitle = "",
                             checked = !editedMode.settings.enableDnd,
                             onCheckedChange = { allowAll ->
-                                editedMode = editedMode.copy(
+                                saveModeChange(editedMode.copy(
                                     settings = editedMode.settings.copy(enableDnd = !allowAll)
-                                )
-                                onSave(editedMode)
+                                ))
                             },
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -1174,128 +1004,73 @@ fun ModeDetailScreen(
 
         // Dialogs
 
-        // Trigger Selection Dialog
-TriggerSelectionDialog(
+        TriggerSelectionDialog(
             show = showTriggerSelector,
-            onDismissRequest = { 
+            onDismissRequest = {
                 showTriggerSelector = false
-                if (showCompoundTriggerDialog) {
-                    // If we were adding to compound trigger, go back
-                    onShowCompoundTriggerDialogChange(true)
-                }
+                returnToCompoundDraft()
             },
             onSelect = { type ->
                 showTriggerSelector = false
                 when (type) {
                     "time" -> showTimePicker = true
-                    "app" -> {
-                        onOpenAppTriggerPicker(editedMode)
-                    }
-                    "wifi" -> {
-                        onOpenWifiTriggerPicker(editedMode)
-                    }
-                    "bluetooth" -> {
-                        onOpenBluetoothTriggerPicker(editedMode)
-                    }
-                    "location" -> {
-                        onOpenLocationTriggerPicker(editedMode)
-                    }
-                    "intent" -> {
-                        onOpenIntentTriggerPicker(editedMode)
-                    }
+                    "app" -> onOpenAppTriggerPicker(editedMode)
+                    "wifi" -> onOpenWifiTriggerPicker(editedMode)
+                    "bluetooth" -> onOpenBluetoothTriggerPicker(editedMode)
+                    "location" -> onOpenLocationTriggerPicker(editedMode)
+                    "intent" -> onOpenIntentTriggerPicker(editedMode)
                     "battery" -> showBatteryPicker = true
                     "holiday" -> showHolidayPicker = true
                     "nfc" -> showNfcPicker = true
-                    "music" -> {
-                        val trigger = ModeTrigger.Music
-                        if (isAddingToCompound) {
-                            // Adding to compound trigger
-                            onEditingCompoundTriggersChange(editingCompoundTriggers + trigger)
-                            onShowCompoundTriggerDialogChange(true)
-                        } else if (editingGroupIndex != null) {
-                            // Editing single trigger group
-                            val newGroup = ModeTriggerGroup.Single(trigger)
-                            editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                                triggerGroups = editedMode.settings.triggerGroups.mapIndexed { i, g ->
-                                    if (i == editingGroupIndex) newGroup else g
-                                }
-                            ))
-                            onSave(editedMode)
-                            editingGroupIndex = null
-                        } else {
-                            // Adding new single trigger group (v2.0)
-                            val newGroup = ModeTriggerGroup.Single(trigger)
-                            editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                                triggerGroups = editedMode.settings.triggerGroups + newGroup
-                            ))
-                            onSave(editedMode)
-                        }
-                    }
+                    "music" -> addTrigger(ModeTrigger.Music)
                 }
             }
         )
 
-        // v2.0 Trigger Type Selection Dialog
         TriggerTypeSelectionDialog(
             show = showTriggerTypeDialog,
             onDismissRequest = { showTriggerTypeDialog = false },
             onSelectSingle = {
                 showTriggerTypeDialog = false
-                editingGroupIndex = null
+                onCompoundTriggerDraftChange(null)
                 showTriggerSelector = true
             },
             onSelectCompound = {
                 showTriggerTypeDialog = false
-                editingGroupIndex = null
-                // editingCompoundTriggers = emptyList() // Keep existing triggers when reopening
-                editingCompoundName = null
+                onCompoundTriggerDraftChange(CompoundTriggerDraft())
                 onShowCompoundTriggerDialogChange(true)
             }
         )
 
-        // v2.0 Compound Trigger Edit Dialog
         CompoundTriggerEditDialog(
             show = showCompoundTriggerDialog,
-            initialTriggers = editingCompoundTriggers,
-            initialName = editingCompoundName,
+            triggers = compoundTriggerDraft?.triggers.orEmpty(),
             onDismissRequest = {
                 onShowCompoundTriggerDialogChange(false)
-                editingGroupIndex = null
-                onEditingCompoundTriggersChange(emptyList())
-                editingCompoundName = null
-                onIsAddingToCompoundChange(false)
+                onCompoundTriggerDraftChange(null)
             },
-            onConfirm = { triggers, name ->
-                val newGroup = ModeTriggerGroup.Compound(triggers = triggers, name = name)
-                editedMode = if (editingGroupIndex != null) {
-                    editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups.mapIndexed { i, g ->
-                            if (i == editingGroupIndex) newGroup else g
-                        }
-                    ))
-                } else {
-                    editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups + newGroup
+            onConfirm = {
+                val updated = compoundTriggerDraft?.applyTo(editedMode)
+                if (updated != null && (updated == editedMode || onSave(updated))) {
+                    editedMode = updated
+                    onShowCompoundTriggerDialogChange(false)
+                    onCompoundTriggerDraftChange(null)
+                }
+            },
+            onRemoveTrigger = { index ->
+                compoundTriggerDraft?.let { draft ->
+                    onCompoundTriggerDraftChange(draft.copy(
+                        triggers = draft.triggers.filterIndexed { i, _ -> i != index }
                     ))
                 }
-                onSave(editedMode)
-                onShowCompoundTriggerDialogChange(false)
-                editingGroupIndex = null
-                onEditingCompoundTriggersChange(emptyList())
-                editingCompoundName = null
-                onIsAddingToCompoundChange(false)
             },
             onAddTrigger = {
-                // Keep dialog open - do not close it
-                // onShowCompoundTriggerDialogChange(false)
-                onIsAddingToCompoundChange(true)
+                onShowCompoundTriggerDialogChange(false)
                 showTriggerSelector = true
             }
-
         )
 
-        // Start-time picker for a new time trigger; confirming chains into
-        // the end-time picker below.
+        // An end time earlier than the start time is an overnight window.
         TimePickerDialog(
             title = stringResource(R.string.start_time),
             initialHour = ModeSchedule().startHour,
@@ -1303,9 +1078,7 @@ TriggerSelectionDialog(
             show = showTimePicker,
             onDismissRequest = {
                 showTimePicker = false
-                if (isAddingToCompound) {
-                    onShowCompoundTriggerDialogChange(true)
-                }
+                returnToCompoundDraft()
             },
             onConfirm = { h, m ->
                 pendingStartTime = h to m
@@ -1314,8 +1087,6 @@ TriggerSelectionDialog(
             }
         )
 
-        // End-time picker, pre-filled with start + 1h. Overnight windows
-        // (end earlier than start) are supported by the schedule engine.
         TimePickerDialog(
             title = stringResource(R.string.end_time),
             initialHour = pendingStartTime?.let { (it.first + 1) % 24 } ?: ModeSchedule().endHour,
@@ -1324,162 +1095,59 @@ TriggerSelectionDialog(
             onDismissRequest = {
                 pendingStartTime = null
                 showEndTimePicker = false
+                returnToCompoundDraft()
             },
             onConfirm = { endH, endM ->
                 val start = pendingStartTime
-                if (start != null) {
-                    val newTrigger = ModeTrigger.Time(
-                        ModeSchedule(
-                            enabled = true,
-                            startHour = start.first,
-                            startMinute = start.second,
-                            endHour = endH,
-                            endMinute = endM
-                        )
-                    )
-                    // v2.0: Add to trigger groups or compound trigger
-                    if (isAddingToCompound) {
-                        // Adding to compound trigger
-                        onEditingCompoundTriggersChange(editingCompoundTriggers + newTrigger)
-                        onShowCompoundTriggerDialogChange(true)
-                    } else if (editingGroupIndex != null) {
-                        // Editing single trigger group
-                        val newGroup = ModeTriggerGroup.Single(newTrigger)
-                        editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                            triggerGroups = editedMode.settings.triggerGroups.mapIndexed { i, g ->
-                                if (i == editingGroupIndex) newGroup else g
-                            }
-                        ))
-                        onSave(editedMode)
-                        editingGroupIndex = null
-                    } else {
-                        // Adding new single trigger group (v2.0)
-                        val newGroup = ModeTriggerGroup.Single(newTrigger)
-                        editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                            triggerGroups = editedMode.settings.triggerGroups + newGroup
-                        ))
-                        onSave(editedMode)
-                    }
-                }
                 pendingStartTime = null
                 showEndTimePicker = false
+                if (start != null) {
+                    addTrigger(ModeTrigger.Time(ModeSchedule(
+                        enabled = true,
+                        startHour = start.first,
+                        startMinute = start.second,
+                        endHour = endH,
+                        endMinute = endM
+                    )))
+                }
             }
         )
 
-        // Battery-level trigger picker
         BatteryTriggerPickerDialog(
             initialThreshold = 20,
             initialOperator = "below",
             show = showBatteryPicker,
             onDismissRequest = {
                 showBatteryPicker = false
-                if (isAddingToCompound) {
-                    onShowCompoundTriggerDialogChange(true)
-                }
+                returnToCompoundDraft()
             },
             onConfirm = { threshold, operator ->
-                val newTrigger = ModeTrigger.Battery(
-                    threshold = threshold,
-                    operator = operator
-                )
-                // v2.0: Add to trigger groups or compound trigger
-                if (isAddingToCompound) {
-                    // Adding to compound trigger
-                    onEditingCompoundTriggersChange(editingCompoundTriggers + newTrigger)
-                    onShowCompoundTriggerDialogChange(true)
-                } else if (editingGroupIndex != null) {
-                    // Editing single trigger group
-                    val newGroup = ModeTriggerGroup.Single(newTrigger)
-                    editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups.mapIndexed { i, g ->
-                            if (i == editingGroupIndex) newGroup else g
-                        }
-                    ))
-                    onSave(editedMode)
-                    editingGroupIndex = null
-                } else {
-                    // Adding new single trigger group (v2.0)
-                    val newGroup = ModeTriggerGroup.Single(newTrigger)
-                    editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups + newGroup
-                    ))
-                    onSave(editedMode)
-                }
                 showBatteryPicker = false
+                addTrigger(ModeTrigger.Battery(threshold, operator))
             }
         )
 
-        // 节假日/工作日触发器选择器
         HolidayTriggerPickerDialog(
             show = showHolidayPicker,
             onDismissRequest = {
                 showHolidayPicker = false
-                if (isAddingToCompound) {
-                    onShowCompoundTriggerDialogChange(true)
-                }
+                returnToCompoundDraft()
             },
             onConfirm = { kind ->
-                val newTrigger = ModeTrigger.Holiday(kind)
-                if (isAddingToCompound) {
-                    // Adding to compound trigger
-                    onEditingCompoundTriggersChange(editingCompoundTriggers + newTrigger)
-                    onShowCompoundTriggerDialogChange(true)
-                } else if (editingGroupIndex != null) {
-                    // Editing single trigger group
-                    val newGroup = ModeTriggerGroup.Single(newTrigger)
-                    editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups.mapIndexed { i, g ->
-                            if (i == editingGroupIndex) newGroup else g
-                        }
-                    ))
-                    onSave(editedMode)
-                    editingGroupIndex = null
-                } else {
-                    // Adding new single trigger group (v2.0)
-                    val newGroup = ModeTriggerGroup.Single(newTrigger)
-                    editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups + newGroup
-                    ))
-                    onSave(editedMode)
-                }
                 showHolidayPicker = false
+                addTrigger(ModeTrigger.Holiday(kind))
             }
         )
 
-        // NFC 标签触发器选择器
         NfcTriggerPickerDialog(
             show = showNfcPicker,
             onDismissRequest = {
                 showNfcPicker = false
-                if (isAddingToCompound) {
-                    onShowCompoundTriggerDialogChange(true)
-                }
+                returnToCompoundDraft()
             },
             onConfirm = { tagId ->
-                val newTrigger = ModeTrigger.Nfc(tagId)
-                if (isAddingToCompound) {
-                    // Adding to compound trigger
-                    onEditingCompoundTriggersChange(editingCompoundTriggers + newTrigger)
-                    onShowCompoundTriggerDialogChange(true)
-                } else if (editingGroupIndex != null) {
-                    // Editing single trigger group
-                    val newGroup = ModeTriggerGroup.Single(newTrigger)
-                    editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups.mapIndexed { i, g ->
-                            if (i == editingGroupIndex) newGroup else g
-                        }
-                    ))
-                    onSave(editedMode)
-                    editingGroupIndex = null
-                } else {
-                    // Adding new single trigger group (v2.0)
-                    val newGroup = ModeTriggerGroup.Single(newTrigger)
-                    editedMode = editedMode.copy(settings = editedMode.settings.copy(
-                        triggerGroups = editedMode.settings.triggerGroups + newGroup
-                    ))
-                    onSave(editedMode)
-                }
                 showNfcPicker = false
+                addTrigger(ModeTrigger.Nfc(tagId))
             }
         )
 
@@ -1503,10 +1171,9 @@ TriggerSelectionDialog(
             current = editedMode.settings.contactFilter,
             onDismiss = { showContactDialog = false },
             onSelect = { filter ->
-                editedMode = editedMode.copy(
+                saveModeChange(editedMode.copy(
                     settings = editedMode.settings.copy(contactFilter = filter)
-                )
-                onSave(editedMode)
+                ))
                 showContactDialog = false
             }
         )

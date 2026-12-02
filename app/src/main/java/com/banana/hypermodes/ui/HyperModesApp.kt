@@ -2,6 +2,7 @@ package com.banana.hypermodes.ui
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
@@ -9,45 +10,32 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
 import com.banana.hypermodes.R
 import com.banana.hypermodes.data.DefaultModes
 import com.banana.hypermodes.data.Mode
 import com.banana.hypermodes.data.ModeStore
 import com.banana.hypermodes.data.ModeTrigger
+import com.banana.hypermodes.data.ModeTriggerGroup
 import com.banana.hypermodes.data.WallpaperSnapshotBridge
-import com.banana.hypermodes.automation.AutomationBlock
 import com.banana.hypermodes.automation.SavedAutomation
 import com.banana.hypermodes.automation.AutomationStore
 import com.banana.hypermodes.bridge.ModeControlBridge
+import com.banana.hypermodes.hook.isFromDeskClock
 import com.banana.hypermodes.protocol.Protocol
 import com.banana.hypermodes.utils.UpdateManager
 import com.banana.hypermodes.utils.UpdateInfo
 import com.banana.hypermodes.utils.RefreshRateManager
 import com.banana.hypermodes.ui.components.UpdateDialog
-import top.yukonga.miuix.kmp.basic.*
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 internal const val PREF_NAME = "hypermodes_prefs"
 internal const val KEY_DRIVING_SETUP = "driving_setup_done"
@@ -94,7 +82,7 @@ private fun sortModes(list: List<Mode>): List<Mode> = list.sortedWith(
  * 仅作为 saveCallingSource 里 launchFromPackage 的参考值，不影响白名单校验）。
  * 失败回退壁纸选择器 / WallpaperSettingsActivity / ThemeTabActivity。
  */
-private fun openOfficialWallpaperUi(context: Context, caller: String = "lock") {
+private fun openOfficialWallpaperUi(context: Context, caller: String): Boolean {
     val themePackage = "com.android.thememanager"
 
     // 1) 锁屏/桌面编辑器（与个性化顶部"自定义"按钮一致）。
@@ -132,11 +120,12 @@ private fun openOfficialWallpaperUi(context: Context, caller: String = "lock") {
     for (intent in attempts) {
         try {
             context.startActivity(intent)
-            return
+            return true
         } catch (_: Exception) {
             // 继续尝试下一个兜底
         }
     }
+    return false
 }
 
 @Composable
@@ -182,6 +171,9 @@ fun HyperModesApp() {
     DisposableEffect(Unit) {
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context, intent: android.content.Intent) {
+                if (intent.action != Protocol.ACTION_RESULT ||
+                    !isFromDeskClock(c, sentFromPackage, sentFromUid)
+                ) return
                 if (intent.hasExtra(Protocol.EXTRA_SLEEP_HOUR)) {
                     DeskClockState.update(
                         sleepHour = intent.getIntExtra(Protocol.EXTRA_SLEEP_HOUR, 22),
@@ -235,10 +227,8 @@ fun HyperModesApp() {
     var showEditDialog by remember { mutableStateOf(false) }
     var modeToEditInDialog by remember { mutableStateOf<Mode?>(null) }
     var isCreatingNewModeInDialog by remember { mutableStateOf(false) }
-    var isAddingToCompound by remember { mutableStateOf(false) }
-    var pendingCompoundTrigger by remember { mutableStateOf<ModeTrigger?>(null) }
+    var compoundTriggerDraft by remember { mutableStateOf<CompoundTriggerDraft?>(null) }
     var showCompoundTriggerDialog by remember { mutableStateOf(false) }
-    var editingCompoundTriggers by remember { mutableStateOf<List<ModeTrigger>>(emptyList()) }
     var automationToRename by remember { mutableStateOf<SavedAutomation?>(null) }
     var showRenameAutomationDialog by remember { mutableStateOf(false) }
     var automationRefreshTrigger by remember { mutableStateOf(0) }
@@ -255,20 +245,49 @@ fun HyperModesApp() {
     }
 
 
-    fun persistModes(updated: List<Mode>) {
-        modes = updated
-        ModeStore.save(context, updated)
-        context.sendBroadcast(
-            Intent(Protocol.ACTION_RESCHEDULE).setPackage(context.packageName)
-        )
+    fun persistModes(updated: List<Mode>): Boolean {
+        if (!ModeStore.save(context, updated)) {
+            Toast.makeText(context, R.string.mode_save_error, Toast.LENGTH_SHORT).show()
+            return false
+        }
+        modes = sortModes(updated)
+        return true
     }
 
-    fun upsertMode(mode: Mode) {
+    fun upsertMode(mode: Mode): Boolean {
         val idx = modes.indexOfFirst { it.id == mode.id }
-        persistModes(
+        return persistModes(
             if (idx >= 0) modes.toMutableList().apply { set(idx, mode) }
             else modes + mode
         )
+    }
+
+    fun saveEditedMode(mode: Mode): Boolean {
+        if (!upsertMode(mode)) return false
+        editingMode = mode
+        return true
+    }
+
+    fun leaveTriggerPicker(mode: Mode) {
+        showCompoundTriggerDialog = compoundTriggerDraft != null
+        currentScreen = Screen.ModeDetail(mode)
+    }
+
+    fun selectTriggers(mode: Mode, selected: List<ModeTrigger>): Boolean {
+        val draft = compoundTriggerDraft
+        if (draft != null) {
+            compoundTriggerDraft = draft.adding(selected)
+            leaveTriggerPicker(mode)
+            return true
+        }
+        val updated = mode.withStandaloneTriggers(selected)
+        if (updated !== mode && !saveEditedMode(updated)) return false
+        leaveTriggerPicker(updated)
+        return true
+    }
+
+    fun showAutomationSaveError() {
+        Toast.makeText(context, R.string.automation_save_error, Toast.LENGTH_SHORT).show()
     }
 
     // Refresh the mode list whenever the engine writes the config (scheduled
@@ -362,22 +381,28 @@ fun HyperModesApp() {
                         modeToEdit = modeToEditInDialog,
                         isCreatingNewMode = isCreatingNewModeInDialog,
                         onDismissEdit = { showEditDialog = false },
-                        onDoneEdit = { done ->
-                            upsertMode(done)
+                        onDoneEdit = onDoneEdit@{ done ->
+                            if (!upsertMode(done)) return@onDoneEdit false
                             if (isCreatingNewModeInDialog) {
                                 editingMode = done
                                 currentScreen = Screen.ModeDetail(done)
                             }
+                            true
                         },
-                        onCreateAutomation = { name, icon ->
+                        automationRefreshTrigger = automationRefreshTrigger,
+                        onCreateAutomation = onCreateAutomation@{ name, icon ->
                             val newAutomation = SavedAutomation(
                                 name = name,
                                 icon = icon,
                                 blocks = emptyList()
                             )
-                            AutomationStore.add(context, newAutomation)
+                            if (!AutomationStore.add(context, newAutomation)) {
+                                showAutomationSaveError()
+                                return@onCreateAutomation false
+                            }
                             automationRefreshTrigger++
                             currentScreen = Screen.EditAutomation(newAutomation.id)
+                            true
                         },
                         onEditAutomation = { automation ->
                             currentScreen = Screen.EditAutomation(automation.id)
@@ -429,12 +454,13 @@ fun HyperModesApp() {
                         modeToEdit = modeToEditInDialog,
                         isCreatingNewMode = isCreatingNewModeInDialog,
                         onDismissEdit = { showEditDialog = false },
-                        onDoneEdit = { done ->
-                            upsertMode(done)
+                        onDoneEdit = onDoneEdit@{ done ->
+                            if (!upsertMode(done)) return@onDoneEdit false
                             if (isCreatingNewModeInDialog) {
                                 editingMode = done
                                 currentScreen = Screen.ModeDetail(done)
                             }
+                            true
                         },
                     )
                 }
@@ -474,6 +500,8 @@ fun HyperModesApp() {
                     ModeDetailScreen(
                         mode = editingMode ?: currentMode,
                         onBack = {
+                            compoundTriggerDraft = null
+                            showCompoundTriggerDialog = false
                             mainTabPage = 0
                             currentScreen = Screen.MainTabs
                         },
@@ -534,11 +562,12 @@ fun HyperModesApp() {
                             isCreatingNewModeInDialog = false
                             showEditDialog = true
                         },
-                        onDelete = { deleted ->
-                            if (deleted.enabled) {
-                                ModeControlBridge.deactivateMode(context, deleted.id)
+                        onDelete = onDelete@{ deleted ->
+                            if (deleted.enabled && !ModeControlBridge.deactivateMode(context, deleted.id)) {
+                                Toast.makeText(context, R.string.mode_change_error, Toast.LENGTH_SHORT).show()
+                                return@onDelete
                             }
-                            persistModes(modes.filterNot { it.id == deleted.id })
+                            if (!persistModes(modes.filterNot { it.id == deleted.id })) return@onDelete
                             when (deleted.id) {
                                 // Re-adding driving shows the landing page again.
                                 "driving" -> prefs.edit()
@@ -555,49 +584,33 @@ fun HyperModesApp() {
                             editingMode = null
                             currentScreen = Screen.MainTabs
                         },
-                        onSave = { updatedMode ->
-                            editingMode = updatedMode
-                            upsertMode(updatedMode)
-                        },
+                        onSave = ::saveEditedMode,
                         showEditDialog = showEditDialog,
                         modeToEdit = modeToEditInDialog,
                         isCreatingNewMode = isCreatingNewModeInDialog,
                         onDismissEdit = { showEditDialog = false },
                         onDoneEdit = { done ->
-                            upsertMode(done)
-                            // If we were in the detail screen, update the local editing state
-                            if (editingMode?.id == done.id) {
-                                editingMode = done
-                            }
+                            if (editingMode?.id == done.id) saveEditedMode(done)
+                            else upsertMode(done)
                         },
-                        isAddingToCompound = isAddingToCompound,
-                        onIsAddingToCompoundChange = { isAddingToCompound = it },
+                        compoundTriggerDraft = compoundTriggerDraft,
+                        onCompoundTriggerDraftChange = { compoundTriggerDraft = it },
                         showCompoundTriggerDialog = showCompoundTriggerDialog,
-                        onShowCompoundTriggerDialogChange = { showCompoundTriggerDialog = it },
-                        pendingCompoundTrigger = pendingCompoundTrigger,
-                        onPendingCompoundTriggerConsumed = { pendingCompoundTrigger = null },
-                        editingCompoundTriggers = editingCompoundTriggers,
-                        onEditingCompoundTriggersChange = { editingCompoundTriggers = it },
+                        onShowCompoundTriggerDialogChange = { showCompoundTriggerDialog = it }
                     )
                 }
                 is Screen.DisplayOptions -> {
                     DisplayOptionsScreen(
                         mode = editingMode ?: screen.mode,
                         onBack = { currentScreen = Screen.ModeDetail(editingMode ?: screen.mode) },
-                        onSave = { updatedMode ->
-                            editingMode = updatedMode
-                            upsertMode(updatedMode)
-                        }
+                        onSave = ::saveEditedMode
                     )
                 }
                 is Screen.DeviceControl -> {
                     DeviceControlScreen(
                         mode = editingMode ?: screen.mode,
                         onBack = { currentScreen = Screen.ModeDetail(editingMode ?: screen.mode) },
-                        onSave = { updatedMode ->
-                            editingMode = updatedMode
-                            upsertMode(updatedMode)
-                        }
+                        onSave = ::saveEditedMode
                     )
                 }
                 is Screen.Repeat -> {
@@ -610,15 +623,13 @@ fun HyperModesApp() {
                             val updated = mode.copy(
                                 settings = mode.settings.copy(schedule = newSchedule)
                             )
-                            editingMode = updated
-                            // Only the bedtime schedule lives in the Clock app;
-                            // custom-mode schedules are stored locally.
                             if (mode.id == "bedtime") {
                                 sendScheduleToDeskClock(context, newSchedule)
-                            } else {
-                                upsertMode(updated)
+                                editingMode = updated
+                                currentScreen = Screen.ModeDetail(updated)
+                            } else if (saveEditedMode(updated)) {
+                                currentScreen = Screen.ModeDetail(updated)
                             }
-                            currentScreen = Screen.ModeDetail(updated)
                         }
                     )
                 }
@@ -631,11 +642,11 @@ fun HyperModesApp() {
                             val updated = mode.copy(
                                 settings = mode.settings.copy(schedule = newSchedule)
                             )
-                            editingMode = updated
                             if (mode.id == "bedtime") {
                                 sendScheduleToDeskClock(context, newSchedule)
+                                editingMode = updated
                             } else {
-                                upsertMode(updated)
+                                saveEditedMode(updated)
                             }
                         }
                     )
@@ -654,8 +665,7 @@ fun HyperModesApp() {
                                     mode.settings.copy(allowedApps = selectedApps)
                                 }
                             )
-                            editingMode = updated
-                            upsertMode(updated)
+                            saveEditedMode(updated)
                         }
                     )
                 }
@@ -665,127 +675,57 @@ fun HyperModesApp() {
                         title = stringResource(R.string.trigger_app),
                         initialSelection = emptySet(),
                         singleSelection = true,
-                        onBack = {
-                            currentScreen = Screen.ModeDetail(editingMode ?: screen.mode)
-                        },
+                        onBack = { leaveTriggerPicker(mode) },
                         onSelectionChanged = { selectedApps ->
-                            if (selectedApps.isNotEmpty()) {
-                                val trigger = ModeTrigger.App(selectedApps)
-                                if (isAddingToCompound) {
-                                    pendingCompoundTrigger = trigger
-                                    currentScreen = Screen.ModeDetail(editingMode ?: mode)
-                                } else if (mode.settings.triggerGroups.none {
-                                        it is com.banana.hypermodes.data.ModeTriggerGroup.Single &&
-                                            it.trigger == trigger
-                                    }) {
-                                    val updated = mode.copy(
-                                        settings = mode.settings.copy(
-                                            triggerGroups = mode.settings.triggerGroups +
-                                                com.banana.hypermodes.data.ModeTriggerGroup.Single(trigger)
-                                        )
-                                    )
-                                    editingMode = updated
-                                }
-                                // Navigate back to ModeDetail
-                            if (!isAddingToCompound) {
-                                currentScreen = Screen.ModeDetail(editingMode ?: mode)
-                            }
-                            }
+                            selectedApps.isNotEmpty() &&
+                                selectTriggers(mode, listOf(ModeTrigger.App(selectedApps)))
                         }
                     )
                 }
                 is Screen.WifiTriggerPicker -> {
                     val mode = editingMode ?: screen.mode
                     WifiPickerScreen(
-                        onBack = {
-                            currentScreen = Screen.ModeDetail(editingMode ?: screen.mode)
-                        },
-                        onSelect = { ssid ->
-                            val trigger = ModeTrigger.Wifi(setOf(ssid))
-                            if (isAddingToCompound) {
-                                pendingCompoundTrigger = trigger
-                                currentScreen = Screen.ModeDetail(editingMode ?: mode)
-                            } else if (mode.settings.triggerGroups.none {
-                                    it is com.banana.hypermodes.data.ModeTriggerGroup.Single &&
-                                        it.trigger == trigger
-                                }) {
-                                val updated = mode.copy(
-                                    settings = mode.settings.copy(
-                                        triggerGroups = mode.settings.triggerGroups +
-                                            com.banana.hypermodes.data.ModeTriggerGroup.Single(trigger)
-                                    )
-                                )
-                                editingMode = updated
-                            }
-                            // Navigate back to ModeDetail
-                            if (!isAddingToCompound) {
-                                currentScreen = Screen.ModeDetail(editingMode ?: mode)
-                            }
-                        }
+                        onBack = { leaveTriggerPicker(mode) },
+                        onSelect = { ssid -> selectTriggers(mode, listOf(ModeTrigger.Wifi(setOf(ssid)))) }
                     )
                 }
                 is Screen.BluetoothTriggerPicker -> {
                     val mode = editingMode ?: screen.mode
                     BluetoothPickerScreen(
-                        onBack = {
-                            currentScreen = Screen.ModeDetail(editingMode ?: screen.mode)
-                        },
+                        onBack = { leaveTriggerPicker(mode) },
                         onSelect = { device ->
-                            val trigger = ModeTrigger.Bluetooth(setOf(device.address))
-                            if (isAddingToCompound) {
-                                pendingCompoundTrigger = trigger
-                                currentScreen = Screen.ModeDetail(editingMode ?: mode)
-                            } else if (mode.settings.triggerGroups.none {
-                                    it is com.banana.hypermodes.data.ModeTriggerGroup.Single &&
-                                        it.trigger == trigger
-                                }) {
-                                val updated = mode.copy(
-                                    settings = mode.settings.copy(
-                                        triggerGroups = mode.settings.triggerGroups +
-                                            com.banana.hypermodes.data.ModeTriggerGroup.Single(trigger)
-                                    )
-                                )
-                                editingMode = updated
-                                // Let ModeDetailScreen's LaunchedEffect handle saving for compound triggers
-                                // upsertMode(updated)
-                            }
-                            // Navigate back to ModeDetail
-                            if (!isAddingToCompound) {
-                                currentScreen = Screen.ModeDetail(editingMode ?: mode)
-                            }
+                            selectTriggers(mode, listOf(ModeTrigger.Bluetooth(setOf(device.address))))
                         }
                     )
                 }
                 is Screen.LocationTriggerPicker -> {
                     val mode = editingMode ?: screen.mode
                     LocationTriggerPickerScreen(
-                        mode = mode,
-                        onBack = {
-                            currentScreen = Screen.ModeDetail(editingMode ?: screen.mode)
-                        },
-                        onSave = { updated ->
-                            editingMode = updated
-                            // Let ModeDetailScreen's LaunchedEffect handle saving for compound triggers
-                            // upsertMode(updated)
-                            // Navigate back to ModeDetail
-                            currentScreen = Screen.ModeDetail(updated)
-                        }
+                        onBack = { leaveTriggerPicker(mode) },
+                        onSelect = { trigger -> selectTriggers(mode, listOf(trigger)) }
                     )
                 }
                 is Screen.IntentTriggerPicker -> {
                     val mode = editingMode ?: screen.mode
+                    val draft = compoundTriggerDraft
+                    val selected = draft?.triggers ?: mode.settings.triggerGroups
+                        .filterIsInstance<ModeTriggerGroup.Single>()
+                        .map { it.trigger }
                     IntentTriggerPickerScreen(
-                        mode = mode,
-                        onBack = {
-                            currentScreen = Screen.ModeDetail(editingMode ?: screen.mode)
-                        },
-                        onSave = { updated ->
-                            editingMode = updated
-                            // Let ModeDetailScreen's LaunchedEffect handle saving for compound triggers
-                            // upsertMode(updated)
-                            // Navigate back to ModeDetail
-                            currentScreen = Screen.ModeDetail(updated)
-                        }
+                        selectedTriggers = selected.filterIsInstance<ModeTrigger.Intent>(),
+                        onBack = { leaveTriggerPicker(mode) },
+                        onSelect = { newTriggers -> selectTriggers(mode, newTriggers) },
+                        onRemove = if (draft == null) {
+                            { trigger ->
+                                val latest = editingMode ?: mode
+                                val updated = latest.copy(settings = latest.settings.copy(
+                                    triggerGroups = latest.settings.triggerGroups.filterNot {
+                                        it == ModeTriggerGroup.Single(trigger)
+                                    }
+                                ))
+                                if (saveEditedMode(updated)) leaveTriggerPicker(updated)
+                            }
+                        } else null
                     )
                 }
                 is Screen.DrivingBluetoothPicker -> {
@@ -802,8 +742,7 @@ fun HyperModesApp() {
                                             mode.settings.drivingTargetDevices + device.address
                                     )
                                 )
-                                editingMode = updated
-                                upsertMode(updated)
+                                saveEditedMode(updated)
                             }
                         }
                     )
@@ -812,15 +751,12 @@ fun HyperModesApp() {
                     DrivingDetectScreen(
                         mode = editingMode ?: screen.mode,
                         onBack = { currentScreen = Screen.ModeDetail(editingMode ?: screen.mode) },
-                        onSave = { updatedMode ->
-                            editingMode = updatedMode
-                            upsertMode(updatedMode)
-                        }
+                        onSave = ::saveEditedMode
                     )
                 }
                 is Screen.EditAutomation -> {
                     // 从存储加载自动化进行编辑
-                    val loaded = remember(screen) {
+                    val loaded = remember(screen, automationRefreshTrigger) {
                         AutomationStore.load(context).find { it.id == screen.automationId }
                     }
                     if (loaded != null) {
@@ -831,20 +767,24 @@ fun HyperModesApp() {
                                 currentScreen = Screen.MainTabs
                             },
                             onSave = { blocks ->
-                                AutomationStore.update(context, loaded.copy(blocks = blocks))
-                                automationRefreshTrigger++
-                                mainTabPage = 1
-                                currentScreen = Screen.MainTabs
+                                val saved = AutomationStore.update(context, loaded.id) { latest ->
+                                    latest.copy(blocks = blocks)
+                                }
+                                if (saved) automationRefreshTrigger++ else showAutomationSaveError()
+                                saved
                             },
                             onRename = { auto ->
                                 automationToRename = auto
                                 showRenameAutomationDialog = true
                             },
                             onDelete = { auto ->
-                                AutomationStore.delete(context, auto.id)
-                                automationRefreshTrigger++
-                                mainTabPage = 1
-                                currentScreen = Screen.MainTabs
+                                val deleted = AutomationStore.delete(context, auto.id)
+                                if (deleted) {
+                                    automationRefreshTrigger++
+                                } else {
+                                    showAutomationSaveError()
+                                }
+                                deleted
                             }
                         )
                     } else {
@@ -870,9 +810,15 @@ fun HyperModesApp() {
                         if (!showRenameAutomationDialog) automationToRename = null
                     },
                     onDone = { name, icon ->
-                        AutomationStore.update(context, automation.copy(name = name, icon = icon))
-                        showRenameAutomationDialog = false
-                        automationRefreshTrigger++
+                        val renamed = AutomationStore.update(context, automation.id) { latest ->
+                            latest.copy(name = name, icon = icon)
+                        }
+                        if (renamed) {
+                            showRenameAutomationDialog = false
+                            automationRefreshTrigger++
+                        } else {
+                            showAutomationSaveError()
+                        }
                     }
                 )
             }

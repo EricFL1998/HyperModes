@@ -139,7 +139,7 @@ class LocationTriggerTest {
     // Task 4: PolarisSystemEventHandler routing tests
     @Test
     fun testPolarisSystemEventHandler_validPayload_dispatchesFenceIdAndEvent() {
-        val dispatched = mutableListOf<Pair<String, Int>>()
+        val dispatched = mutableListOf<Pair<String, GeofenceEvent>>()
         val handler = PolarisSystemEventHandler { fenceId, event ->
             dispatched.add(fenceId to event)
         }
@@ -148,12 +148,12 @@ class LocationTriggerTest {
 
         assertEquals(1, dispatched.size)
         assertEquals("hypermodes_test_fence", dispatched[0].first)
-        assertEquals(11, dispatched[0].second)
+        assertEquals(GeofenceEvent.ENTER, dispatched[0].second)
     }
 
     @Test
     fun testPolarisSystemEventHandler_nullFenceId_doesNotDispatch() {
-        val dispatched = mutableListOf<Pair<String, Int>>()
+        val dispatched = mutableListOf<Pair<String, GeofenceEvent>>()
         val handler = PolarisSystemEventHandler { fenceId, event ->
             dispatched.add(fenceId to event)
         }
@@ -165,7 +165,7 @@ class LocationTriggerTest {
 
     @Test
     fun testPolarisSystemEventHandler_blankFenceId_doesNotDispatch() {
-        val dispatched = mutableListOf<Pair<String, Int>>()
+        val dispatched = mutableListOf<Pair<String, GeofenceEvent>>()
         val handler = PolarisSystemEventHandler { fenceId, event ->
             dispatched.add(fenceId to event)
         }
@@ -177,7 +177,7 @@ class LocationTriggerTest {
 
     @Test
     fun testPolarisSystemEventHandler_fenceIdWithoutPrefix_doesNotDispatch() {
-        val dispatched = mutableListOf<Pair<String, Int>>()
+        val dispatched = mutableListOf<Pair<String, GeofenceEvent>>()
         val handler = PolarisSystemEventHandler { fenceId, event ->
             dispatched.add(fenceId to event)
         }
@@ -189,7 +189,7 @@ class LocationTriggerTest {
 
     @Test
     fun testPolarisSystemEventHandler_invalidEvent_doesNotDispatch() {
-        val dispatched = mutableListOf<Pair<String, Int>>()
+        val dispatched = mutableListOf<Pair<String, GeofenceEvent>>()
         val handler = PolarisSystemEventHandler { fenceId, event ->
             dispatched.add(fenceId to event)
         }
@@ -201,7 +201,7 @@ class LocationTriggerTest {
 
     @Test
     fun testPolarisSystemEventHandler_exitEvent_dispatches() {
-        val dispatched = mutableListOf<Pair<String, Int>>()
+        val dispatched = mutableListOf<Pair<String, GeofenceEvent>>()
         val handler = PolarisSystemEventHandler { fenceId, event ->
             dispatched.add(fenceId to event)
         }
@@ -210,6 +210,6 @@ class LocationTriggerTest {
 
         assertEquals(1, dispatched.size)
         assertEquals("hypermodes_test_fence", dispatched[0].first)
-        assertEquals(12, dispatched[0].second)
+        assertEquals(GeofenceEvent.EXIT, dispatched[0].second)
     }
 }

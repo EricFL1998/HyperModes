@@ -4,6 +4,7 @@ import com.banana.hypermodes.ui.components.GlassBackButton
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import com.banana.hypermodes.ui.components.GlassPageScaffold
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -26,7 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.banana.hypermodes.R
 import com.banana.hypermodes.protocol.Protocol
 import top.yukonga.miuix.kmp.basic.*
@@ -50,21 +50,24 @@ fun WifiPickerScreen(
     // Reload after the user answers the permission prompt.
     var permissionVersion by remember { mutableStateOf(0) }
     val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
+        ActivityResultContracts.RequestMultiplePermissions()
     ) { permissionVersion++ }
 
     LaunchedEffect(Unit) {
-        if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            permissionLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            permissionLauncher.launch(arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ))
         }
     }
 
     LaunchedEffect(permissionVersion) {
         // Saved networks are only visible to system_server since Android 10 —
         // ask the module bridge for them and fall back to the current SSID.
-        val current = currentSsid(wifiManager)
+        val current = if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        ) currentSsid(wifiManager) else null
         querySavedSsids(context) { saved ->
             val merged = (saved.orEmpty() + listOfNotNull(current)).distinct()
             ssids = merged.sortedWith(compareBy({ it != current }, { it.lowercase() }))
@@ -173,7 +176,11 @@ fun WifiPickerScreen(
 
 private fun currentSsid(wifiManager: WifiManager): String? {
     @Suppress("DEPRECATION")
-    val info = wifiManager.connectionInfo
+    val info = try {
+        wifiManager.connectionInfo
+    } catch (_: SecurityException) {
+        return null
+    }
     if (info == null || info.networkId == -1) return null
     val ssid = info.ssid?.removeSurrounding("\"")
     return if (!ssid.isNullOrEmpty() && ssid != "<unknown ssid>") ssid else null

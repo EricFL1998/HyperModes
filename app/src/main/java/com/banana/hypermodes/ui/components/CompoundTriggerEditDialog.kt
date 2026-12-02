@@ -3,14 +3,12 @@ package com.banana.hypermodes.ui.components
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.runtime.*
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
 import com.banana.hypermodes.R
-import com.banana.hypermodes.data.ImportedIntentStore
 import com.banana.hypermodes.data.ModeTrigger
 import top.yukonga.miuix.kmp.basic.*
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -24,20 +22,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 fun CompoundTriggerEditDialog(
     show: Boolean,
-    initialTriggers: List<ModeTrigger>,
-    initialName: String?,
+    triggers: List<ModeTrigger>,
     onDismissRequest: () -> Unit,
-    onConfirm: (triggers: List<ModeTrigger>, name: String?) -> Unit,
+    onConfirm: () -> Unit,
+    onRemoveTrigger: (Int) -> Unit,
     onAddTrigger: () -> Unit
 ) {
-    var triggers by remember { mutableStateOf(initialTriggers) }
-    var name by remember(initialName) { mutableStateOf(initialName ?: "") }
-
-
-    // Sync triggers when initialTriggers changes
-    LaunchedEffect(initialTriggers) {
-        triggers = initialTriggers
-    }
     GlassDialog(
         backdrop = LocalPageBackdrop.current,
         show = show,
@@ -50,17 +40,8 @@ fun CompoundTriggerEditDialog(
                 .heightIn(max = 400.dp)
         ) {
 
-
-
-
-            // Trigger list
-            items(triggers) { trigger ->
-                TriggerItemCard(
-                    trigger = trigger,
-                    onRemove = {
-                        triggers = triggers - trigger
-                    }
-                )
+            itemsIndexed(triggers) { index, trigger ->
+                TriggerItemCard(trigger = trigger, onRemove = { onRemoveTrigger(index) })
             }
 
             // Add trigger button
@@ -87,11 +68,7 @@ fun CompoundTriggerEditDialog(
                     )
                     TextButton(
                         text = stringResource(R.string.done),
-                        onClick = {
-                            if (triggers.isNotEmpty()) {
-                                onConfirm(triggers, name.takeIf { it.isNotBlank() })
-                            }
-                        },
+                        onClick = onConfirm,
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         enabled = triggers.isNotEmpty()
@@ -119,13 +96,13 @@ private fun TriggerItemCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = getTriggerDescription(trigger),
+                text = triggerDescription(trigger),
                 style = MiuixTheme.textStyles.body1,
                 modifier = Modifier.weight(1f)
             )
             IconButton(
                 onClick = onRemove,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
@@ -133,75 +110,5 @@ private fun TriggerItemCard(
                 )
             }
         }
-    }
-}
-
-
-
-@Composable
-private fun getTriggerDescription(trigger: ModeTrigger): String {
-    val context = LocalContext.current
-    val importedConfigs = remember { ImportedIntentStore.loadAll(context) }
-    val separator = stringResource(R.string.list_separator)
-    
-    return when (trigger) {
-        is ModeTrigger.Time -> {
-            val start = "%02d:%02d".format(trigger.schedule.startHour, trigger.schedule.startMinute)
-            val end = "%02d:%02d".format(trigger.schedule.endHour, trigger.schedule.endMinute)
-            stringResource(R.string.trigger_time_range, start, end)
-        }
-        is ModeTrigger.App -> {
-            val pm = context.packageManager
-            trigger.packageNames.joinToString(separator) { packageName ->
-                try {
-                    val appInfo = pm.getApplicationInfo(packageName, 0)
-                    pm.getApplicationLabel(appInfo).toString()
-                } catch (e: Exception) {
-                    packageName
-                }
-            }
-        }
-        is ModeTrigger.Wifi -> trigger.ssids.joinToString(separator)
-        is ModeTrigger.Bluetooth -> {
-            if (trigger.matchAnyCarAudio) stringResource(R.string.any_car_bluetooth)
-            else {
-                val bluetoothAdapter = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
-                trigger.deviceAddresses.joinToString(separator) { address ->
-                    try {
-                        bluetoothAdapter?.getRemoteDevice(address)?.name ?: address
-                    } catch (e: Exception) {
-                        address
-                    }
-                }
-            }
-        }
-        is ModeTrigger.Music -> stringResource(R.string.trigger_on_music)
-        is ModeTrigger.Location -> trigger.target.addressName ?: stringResource(R.string.trigger_location)
-        is ModeTrigger.Intent -> {
-            importedConfigs.firstNotNullOfOrNull { config ->
-                if (config.packageName == trigger.packageName) {
-                    config.intents.firstOrNull { action ->
-                        action.intents.any { it == trigger.activateAction || it == trigger.deactivateAction }
-                    }?.name
-                } else null
-            } ?: (trigger.activateAction ?: stringResource(R.string.trigger_intent))
-        }
-        is ModeTrigger.Battery -> when (trigger.operator) {
-            "above" -> stringResource(R.string.trigger_on_battery_above, trigger.threshold)
-            "below" -> stringResource(R.string.trigger_on_battery_below, trigger.threshold)
-            else -> stringResource(R.string.trigger_on_battery_equal, trigger.threshold)
-        }
-        is ModeTrigger.Nfc ->
-            if (trigger.tagId.isBlank()) {
-                stringResource(R.string.trigger_on_nfc_any)
-            } else {
-                stringResource(R.string.trigger_on_nfc, trigger.tagId)
-            }
-        is ModeTrigger.Holiday ->
-            if (trigger.kind == "工作日") {
-                stringResource(R.string.trigger_on_workday)
-            } else {
-                stringResource(R.string.trigger_on_holiday)
-            }
     }
 }

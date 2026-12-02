@@ -1,5 +1,7 @@
 package com.banana.hypermodes.hook
 
+import android.app.Activity
+import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -321,10 +323,12 @@ class AiKeySettingsHook(private val module: XposedModule) {
                 putExtra(Protocol.AI_KEY_EXTRA_PRESS, press)
                 putExtra(Protocol.AI_KEY_EXTRA_KIND, kind)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                if (activity !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+            val options = ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
             // 让原生下拉框先收起，避免返回后弹层残留。
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                runCatching { activity.startActivity(intent) }
+                runCatching { activity.startActivity(intent, options) }
                     .onFailure { log("launchPicker failed: ${it.message}") }
             }, 150)
         } catch (t: Throwable) {

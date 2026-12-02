@@ -22,7 +22,9 @@
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <!-- WiFi trigger picker: reading the current SSID needs WiFi state +
          fine location (Android 8.1+); requested at runtime in the picker -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Location triggers: Polaris geofencing requires background location -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
@@ -34,7 +36,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- SIM card detection: enumerate active subscriptions like Settings does -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
-    <uses-permission android:name="android.permission.READ_PRECISE_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_PRECISE_PHONE_STATE"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.READ_LOGS"
         tools:ignore="ProtectedPermissions" />
 
@@ -45,6 +48,8 @@
              on-device spike confirms non-SecurityCenter callers are allowed) -->
         <package android:name="com.xiaomi.gnss.polaris" />
         <package android:name="com.miui.securityadd" />
+        <package android:name="com.miui.securitycore" />
+        <package android:name="com.android.settings" />
         <!-- 锁屏/桌面编辑器与壁纸设置页（包可见性：显式组件启动需要可见） -->
         <package android:name="com.miui.aod" />
         <package android:name="com.android.thememanager" />
@@ -52,6 +57,9 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
     </queries>
 
@@ -70,7 +78,13 @@
             android:label="@string/app_name"
             android:launchMode="singleTop"
             android:configChanges="uiMode|fontScale|locale|layoutDirection|density|assetsPaths"
-            android:theme="@style/Theme.HyperModes">
+            android:theme="@style/Theme.HyperModes" />
+
+        <activity
+            android:name=".ui.NfcDispatchActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:permission="android.permission.DISPATCH_NFC_MESSAGE">
             <intent-filter>
                 <action android:name="android.nfc.action.TAG_DISCOVERED" />
                 <category android:name="android.intent.category.DEFAULT" />

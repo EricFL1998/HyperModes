@@ -82,7 +82,7 @@ class NfcTriggerManager(
                     context.registerReceiver(
                         receiver,
                         IntentFilter(Protocol.ACTION_NFC_TAG),
-                        null,
+                        Protocol.PERMISSION_CONTROL,
                         handler,
                         Context.RECEIVER_EXPORTED
                     )

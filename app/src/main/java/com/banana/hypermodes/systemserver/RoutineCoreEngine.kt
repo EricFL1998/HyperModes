@@ -210,8 +210,10 @@ class RoutineCoreEngine private constructor() {
         if (lifecycleState == LifecycleState.REMOVED) return
 
         if (!isPackageInstalled(context, com.banana.hypermodes.protocol.Protocol.MODULE_PACKAGE)) {
-            log("Package uninstalled but setting exists, triggering shutdown")
-            shutdownForPackageRemoval()
+            if (PackagePresencePolicy.onMissingPackage(lifecycleState) == PackagePresencePolicy.MissingPackageAction.SHUTDOWN) {
+                log("Package uninstalled but setting exists, triggering shutdown")
+                shutdownForPackageRemoval()
+            }
             return
         }
 
@@ -549,10 +551,6 @@ class RoutineCoreEngine private constructor() {
     private fun sendBedtimeCommand(action: String) {
         val context = systemContext ?: return
         try {
-            // No receiverPermission: PERMISSION_CONTROL is signature-level, so only
-            // this app can hold it — neither system_server (sender) nor DeskClock
-            // (receiver) can ever satisfy a permission check here. Passing it made
-            // the system silently drop every engine->DeskClock command.
             context.sendBroadcast(Intent(action).apply {
                 setPackage(com.banana.hypermodes.protocol.Protocol.TARGET_PACKAGE)
             })
@@ -704,12 +702,14 @@ class RoutineCoreEngine private constructor() {
      * Set the lifecycle state of the engine.
      */
     fun setLifecycleState(state: LifecycleState) {
-        if (lifecycleState == LifecycleState.REMOVED) {
-            log("Engine is already REMOVED, ignoring transition to $state")
-            return
+        synchronized(lifecycleLock) {
+            if (lifecycleState == LifecycleState.REMOVED) {
+                log("Engine is already REMOVED, ignoring transition to $state")
+                return
+            }
+            log("Engine lifecycle transition: $lifecycleState -> $state")
+            lifecycleState = state
         }
-        log("Engine lifecycle transition: $lifecycleState -> $state")
-        lifecycleState = state
         if (state == LifecycleState.RUNNING) {
             mainHandler?.post { loadConfigFromSettings() }
         }

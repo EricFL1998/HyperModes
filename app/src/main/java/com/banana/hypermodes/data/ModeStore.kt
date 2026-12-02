@@ -34,8 +34,9 @@ object ModeStore {
      * Save the mode list to Settings.Global.
      * Preserves the existing activeModeId and lastModeId if present.
      */
-    fun save(context: Context, modes: List<Mode>) {
-        try {
+    @Synchronized
+    fun save(context: Context, modes: List<Mode>): Boolean {
+        return try {
             val existing = Settings.Global.getString(context.contentResolver, CONFIG_KEY)
                 ?.let {
                     // An unparseable stored config (e.g. from an incompatible schema)
@@ -65,6 +66,7 @@ object ModeStore {
         } catch (e: Exception) {
             // Serialization error - log but don't crash
             android.util.Log.e("ModeStore", "Failed to save modes", e)
+            false
         }
     }
 
@@ -88,6 +90,7 @@ object ModeStore {
      * Set the currently active mode ID in Settings.Global.
      * @param modeId Mode ID to activate, or null to deactivate
      */
+    @Synchronized
     fun setActiveModeId(context: Context, modeId: String?) {
         try {
             val jsonString = Settings.Global.getString(context.contentResolver, CONFIG_KEY)

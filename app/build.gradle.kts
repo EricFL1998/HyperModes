@@ -64,7 +64,6 @@ dependencies {
     implementation(libs.miuix.icons.symbol)
     implementation(libs.miuix.preference)
     compileOnly("io.github.libxposed:api:101.0.1")
-    compileOnly("io.github.libxposed:api:101.0.1:sources")
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.mockito.core)

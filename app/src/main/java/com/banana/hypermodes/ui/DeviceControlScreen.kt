@@ -25,7 +25,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 fun DeviceControlScreen(
     mode: Mode,
     onBack: () -> Unit,
-    onSave: (Mode) -> Unit
+    onSave: (Mode) -> Boolean
 ) {
     val context = LocalContext.current
     val airplaneModeConflict = stringResource(R.string.airplane_mode_conflict)
@@ -40,14 +40,18 @@ fun DeviceControlScreen(
     // READ_PHONE_STATE / READ_PRECISE_PHONE_STATE are auto-granted via
     // UniversalPermissionHook so this works without a runtime prompt.
     LaunchedEffect(Unit) {
-        simSlots = runCatching {
+        simSlots = try {
             val sm = context.getSystemService(SubscriptionManager::class.java)
             sm?.activeSubscriptionInfoList
                 ?.mapNotNull { it.simSlotIndex.takeIf { index -> index >= 0 } }
                 ?.distinct()
                 ?.sorted()
-                ?: emptyList()
-        }.getOrDefault(emptyList())
+                .orEmpty()
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: UnsupportedOperationException) {
+            emptyList()
+        }
     }
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -74,7 +78,7 @@ fun DeviceControlScreen(
 
     // Data SIM options: only offer slots that actually have a SIM inserted.
     val simOptions = buildList {
-        simSlots?.forEachIndexed { index, slot ->
+        simSlots?.forEach { slot ->
             val label = when (slot) {
                 0 -> stringResource(R.string.sim_slot_1)
                 1 -> stringResource(R.string.sim_slot_2)
@@ -97,8 +101,7 @@ fun DeviceControlScreen(
         }
 
         validationError = null
-        editedMode = newMode
-        onSave(newMode)
+        if (onSave(newMode)) editedMode = newMode
     }
 
     GlassPageScaffold(

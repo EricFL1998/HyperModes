@@ -17,15 +17,16 @@ import com.xiaomi.gnss.polaris.sdk.exception.PolarisException;
 import com.xiaomi.gnss.polaris.sdk.geofence.PolarisGeofenceService;
 import com.xiaomi.gnss.polaris.sdk.utils.PLog;
 import java.lang.reflect.InvocationTargetException;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeUnit;
 
 /* JADX INFO: loaded from: classes3.dex */
 public class PolarisManager implements IPolarisManager {
     private static ExecutorService mExecutorService = Executors.newCachedThreadPool();
     private static PolarisManager managerInstance = null;
-    private static IPolarisService sPolarisService;
+    private static volatile IPolarisService sPolarisService;
     private Context context;
     private IBinder.DeathRecipient deathRecipient;
     private IMiGeoManagerService iMiGeoManagerService;
@@ -63,7 +64,7 @@ public class PolarisManager implements IPolarisManager {
     }
 
     private class PolarisServiceConnection implements ServiceConnection {
-        private ServiceConnectCallback successCb;
+        private volatile ServiceConnectCallback successCb;
 
         private PolarisServiceConnection() {
         }
@@ -142,7 +143,10 @@ public class PolarisManager implements IPolarisManager {
                 return null;
             }
         }
-        PolarisGeofenceServiceImpl polarisGeofenceServiceImpl = PolarisGeofenceServiceImpl.getInstance(this.context, this.iMiGeoManagerService);
+        if (this.iMiGeoManagerService == null) {
+            return null;
+        }
+        PolarisGeofenceServiceImpl polarisGeofenceServiceImpl = new PolarisGeofenceServiceImpl(this.context, this.iMiGeoManagerService);
         this.polarisGeofenceService = polarisGeofenceServiceImpl;
         return polarisGeofenceServiceImpl;
     }
@@ -190,37 +194,42 @@ public class PolarisManager implements IPolarisManager {
                 PolarisManager.this.serviceConnection.setConnectSuccessCb(null);
             }
         });
-        this.context.bindService(intent, 1, mExecutorService, this.serviceConnection);
+        this.context.bindService(intent, Context.BIND_AUTO_CREATE, mExecutorService, this.serviceConnection);
     }
 
     @Override // com.xiaomi.gnss.polaris.sdk.IPolarisManager
     @RequiresApi(api = 29)
     public synchronized void connectPolarisServiceSync() throws PolarisException {
+        IPolarisService existing = sPolarisService;
+        if (existing != null && existing.asBinder().isBinderAlive()) {
+            return;
+        }
+
         Intent intent = new Intent();
-        intent.setComponent(new ComponentName("com.xiaomi.gnss.polaris", "com.xiaomi.gnss.polaris.PolarisService"));
+        intent.setComponent(new ComponentName(SERVICE_COMPONENT_PKG, SERVICE_COMPONENT_CLS));
         this.context.startService(intent);
-        if (sPolarisService == null) {
-            PLog.v("PolarisManager", "connecting polaris service sync");
-            final AtomicBoolean atomicBoolean = new AtomicBoolean(false);
-            this.serviceConnection.setConnectSuccessCb(new ServiceConnectCallback() { // from class: com.xiaomi.gnss.polaris.sdk.a
-                @Override // com.xiaomi.gnss.polaris.sdk.PolarisManager.ServiceConnectCallback
-                public final void callback() {
-                    atomicBoolean.set(true);
-                }
-            });
-            boolean zBindService = this.context.bindService(intent, 1, mExecutorService, this.serviceConnection);
-            for (int i10 = 0; i10 < 50; i10++) {
-                Log.d("PolarisManager", "wait connect time " + i10 + ", bindResult: " + zBindService + ", currentService: " + sPolarisService);
-                if (atomicBoolean.get()) {
-                    PLog.i("PolarisManager", "connect polaris service sync success at attempt " + i10);
-                    return;
-                }
-                try {
-                    Thread.sleep(200L);
-                } catch (InterruptedException unused) {
-                }
+        CountDownLatch connected = new CountDownLatch(1);
+        this.serviceConnection.setConnectSuccessCb(connected::countDown);
+        boolean bound = false;
+        boolean ready = false;
+        try {
+            bound = this.context.bindService(intent, Context.BIND_AUTO_CREATE, mExecutorService, this.serviceConnection);
+            if (!bound) {
+                throw new PolarisException("Polaris service rejected binding");
             }
-            throw new PolarisException("connect polaris service timeout after 10s. bindResult=" + zBindService);
+            if (!connected.await(10, TimeUnit.SECONDS)) {
+                throw new PolarisException("Polaris service connection timed out");
+            }
+            checkPolarisServiceConnect();
+            ready = true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new PolarisException("Polaris service connection interrupted");
+        } finally {
+            this.serviceConnection.setConnectSuccessCb(null);
+            if (bound && !ready) {
+                this.context.unbindService(this.serviceConnection);
+            }
         }
     }
 

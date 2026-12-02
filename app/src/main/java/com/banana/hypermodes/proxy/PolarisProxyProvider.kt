@@ -1,20 +1,20 @@
 package com.banana.hypermodes.proxy
 
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
 import android.os.UserManager
 import android.util.Log
 import com.banana.hypermodes.utils.HyperLog
-import com.banana.hypermodes.protocol.Protocol
+import com.banana.hypermodes.systemserver.geofence.PolarisCallbackReceiver
+import com.banana.hypermodes.systemserver.geofence.PolarisContract
 import com.banana.hypermodes.systemserver.geofence.PolarisFenceSpec
 import com.xiaomi.gnss.polaris.geofence.MiGeofence
 import com.xiaomi.gnss.polaris.sdk.PolarisManager
@@ -44,12 +44,10 @@ class PolarisProxyProvider : ContentProvider() {
     private var isConnected = false
     
     private val liveById = mutableMapOf<String, PolarisFenceSpec>()
-    private var lastInitAttemptTime = 0L
+    private var lastInitAttemptTime = -MIN_INIT_INTERVAL_MS
+    private var initInProgress = false
     private var initAttemptCount = 0
     
-    private var geofenceReceiver: BroadcastReceiver? = null
-    private var componentName: ComponentName? = null
-
     companion object {
         private const val TAG = "PolarisProxyProvider"
         private const val POLARIS_PACKAGE = "com.xiaomi.gnss.polaris"
@@ -62,13 +60,16 @@ class PolarisProxyProvider : ContentProvider() {
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
-        HyperLog.d(TAG, "call: method=$method, arg=$arg, connected=$isConnected")
+        val callerUid = Binder.getCallingUid()
+        if (callerUid != Process.SYSTEM_UID && callerUid != Process.myUid()) {
+            throw SecurityException("Polaris proxy is available only to HyperModes and the system")
+        }
 
         return when (method) {
             PolarisProxyContract.METHOD_INIT -> handleInit()
-            PolarisProxyContract.METHOD_ADD_GEOFENCE -> handleAddGeofence(extras)
-            PolarisProxyContract.METHOD_REMOVE_GEOFENCE -> handleRemoveGeofence(extras)
-            PolarisProxyContract.METHOD_CLEAR_ALL -> handleClearAll()
+            PolarisProxyContract.METHOD_ADD_GEOFENCE -> synchronized(lock) { handleAddGeofence(extras) }
+            PolarisProxyContract.METHOD_REMOVE_GEOFENCE -> synchronized(lock) { handleRemoveGeofence(extras) }
+            PolarisProxyContract.METHOD_CLEAR_ALL -> synchronized(lock) { handleClearAll() }
             PolarisProxyContract.METHOD_IS_CONNECTED -> handleIsConnected()
             else -> {
                 Log.w(TAG, "Unknown method: $method")
@@ -83,7 +84,7 @@ class PolarisProxyProvider : ContentProvider() {
     private fun handleInit(): Bundle {
         synchronized(lock) {
             // If already connected, return success immediately
-            if (isConnected) {
+            if (refreshConnectionLocked()) {
                 HyperLog.i(TAG, "Already connected, skipping re-initialization")
                 return Bundle().apply {
                     putBoolean(PolarisProxyContract.RESULT_SUCCESS, true)
@@ -91,14 +92,16 @@ class PolarisProxyProvider : ContentProvider() {
                 }
             }
             
-            // Throttle init attempts to avoid hammering the service
-            val now = System.currentTimeMillis()
+            if (initInProgress) return errorBundle("Connection already in progress")
+
+            val now = SystemClock.elapsedRealtime()
             if (now - lastInitAttemptTime < MIN_INIT_INTERVAL_MS) {
                 val waitTime = MIN_INIT_INTERVAL_MS - (now - lastInitAttemptTime)
                 Log.w(TAG, "Init called too soon after last attempt (${now - lastInitAttemptTime}ms ago), throttling")
                 return errorBundle("Init throttled, try again in ${waitTime}ms")
             }
             lastInitAttemptTime = now
+            initInProgress = true
             initAttemptCount++
         }
 
@@ -126,7 +129,7 @@ class PolarisProxyProvider : ContentProvider() {
             HyperLog.i(TAG, "✓ Polaris package is installed")
 
             // 2. Check if user is unlocked
-            val userManager = appContext.getSystemService(Context.USER_SERVICE) as? UserManager
+            val userManager = appContext.getSystemService(UserManager::class.java)
             if (userManager == null) {
                 Log.e(TAG, "✗ UserManager is null")
                 return errorBundle("UserManager is null")
@@ -169,7 +172,7 @@ class PolarisProxyProvider : ContentProvider() {
             }
 
             // 4. Register component with Polaris to receive events
-            val component = ComponentName(appContext, PolarisProxyProvider::class.java)
+            val component = ComponentName(appContext, PolarisCallbackReceiver::class.java)
             try {
                 geoService.registerComponent(component)
                 HyperLog.i(TAG, "✓ Registered component with Polaris: $component")
@@ -178,13 +181,9 @@ class PolarisProxyProvider : ContentProvider() {
                 return errorBundle("Failed to register component: ${e.message}")
             }
 
-            // 5. Register broadcast receiver for geofence events
-            registerGeofenceReceiver(appContext)
-
             synchronized(lock) {
                 polarisManager = manager
                 geofenceService = geoService
-                componentName = component
                 isConnected = true
             }
 
@@ -197,77 +196,25 @@ class PolarisProxyProvider : ContentProvider() {
         } catch (e: Exception) {
             Log.e(TAG, "Unexpected error during Polaris initialization", e)
             errorBundle("Unexpected error: ${e.message}")
+        } finally {
+            synchronized(lock) { initInProgress = false }
         }
     }
 
-    private fun registerGeofenceReceiver(context: Context) {
-        // Unregister old receiver if exists
-        geofenceReceiver?.let {
-            try {
-                context.unregisterReceiver(it)
-            } catch (e: Exception) {
-                HyperLog.d(TAG, "Old receiver already unregistered")
-            }
-        }
-
-        geofenceReceiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                // Polaris sends geofence events through broadcasts
-                // The action and extras depend on how Polaris SDK works
-                
-                HyperLog.i(TAG, "===== Broadcast Received: ${intent.action} =====")
-                intent.extras?.let { extras ->
-                    for (key in extras.keySet()) {
-                        HyperLog.d(TAG, "  Extra: $key = ${extras.get(key)}")
-                    }
-                }
-
-                // Try to extract geofence event information
-                // Based on Polaris SDK, events may come as explicit broadcasts
-                val geofenceId = intent.getStringExtra("geofence_id") 
-                    ?: intent.getStringExtra("fence_id")
-                    ?: intent.getStringExtra("id")
-                
-                val transitionType = intent.getIntExtra("transition_type", -1)
-                    .takeIf { it != -1 }
-                    ?: intent.getIntExtra("event", -1)
-                    ?: intent.getIntExtra("transition", -1)
-
-                if (geofenceId != null && transitionType != -1) {
-                    HyperLog.i(TAG, "Geofence Event: id=$geofenceId, transition=$transitionType")
-
-                    // Forward to system_server via broadcast
-                    val forwardIntent = Intent(Protocol.ACTION_POLARIS_GEOFENCE_EVENT).apply {
-                        setPackage(Protocol.MODULE_PACKAGE)
-                        putExtra(Protocol.EXTRA_POLARIS_FENCE_ID, geofenceId)
-                        putExtra(Protocol.EXTRA_POLARIS_EVENT, transitionType)
-                    }
-
-                    try {
-                        ctx.sendBroadcast(forwardIntent)
-                        HyperLog.i(TAG, "✓ Forwarded geofence event to system_server")
-                    } catch (e: Exception) {
-                        Log.e(TAG, "✗ Failed to forward geofence event", e)
-                    }
-                }
-            }
-        }
-
-        // Register for Polaris geofence broadcasts
-        // SecurityCenter uses implicit broadcasts from Polaris
-        val filter = IntentFilter().apply {
-            // Common Polaris geofence actions
-            addAction("com.xiaomi.gnss.polaris.geofence.TRANSITION")
-            addAction("com.xiaomi.gnss.polaris.GEOFENCE_EVENT")
-            addAction("android.location.GEOFENCE_TRANSITION")
-        }
-        
-        try {
-            context.registerReceiver(geofenceReceiver, filter)
-            HyperLog.i(TAG, "✓ Registered geofence event receiver")
+    private fun refreshConnectionLocked(): Boolean {
+        val registeredService = geofenceService
+        if (!isConnected || registeredService == null) return false
+        val currentService = try {
+            polarisManager?.geofenceService
         } catch (e: Exception) {
-            Log.e(TAG, "✗ Failed to register geofence receiver", e)
+            Log.w(TAG, "Lost the Polaris connection", e)
+            null
         }
+        if (currentService !== registeredService) {
+            isConnected = false
+            geofenceService = null
+        }
+        return isConnected
     }
 
     private fun handleAddGeofence(extras: Bundle?): Bundle {
@@ -275,26 +222,21 @@ class PolarisProxyProvider : ContentProvider() {
             return errorBundle("Missing parameters")
         }
 
-        val service = synchronized(lock) {
-            if (!isConnected) {
-                return errorBundle("Polaris not connected")
-            }
-            geofenceService
-        }
-
-        if (service == null) {
-            return errorBundle("Geofence service is null")
-        }
+        if (!refreshConnectionLocked()) return errorBundle("Polaris not connected")
+        val service = geofenceService ?: return errorBundle("Geofence service is null")
 
         return try {
             val fenceId = extras.getString(PolarisProxyContract.PARAM_FENCE_ID) ?: return errorBundle("Missing fence_id")
             val modeId = extras.getString(PolarisProxyContract.PARAM_MODE_ID) ?: return errorBundle("Missing mode_id")
             val triggerId = extras.getString(PolarisProxyContract.PARAM_TRIGGER_ID) ?: return errorBundle("Missing trigger_id")
-            val latitude = extras.getDouble(PolarisProxyContract.PARAM_LATITUDE)
-            val longitude = extras.getDouble(PolarisProxyContract.PARAM_LONGITUDE)
+            val latitude = extras.getDouble(PolarisProxyContract.PARAM_LATITUDE, Double.NaN)
+            val longitude = extras.getDouble(PolarisProxyContract.PARAM_LONGITUDE, Double.NaN)
             val radius = extras.getInt(PolarisProxyContract.PARAM_RADIUS)
             val transitionType = extras.getInt(PolarisProxyContract.PARAM_TRANSITION_TYPE)
             val confidence = extras.getInt(PolarisProxyContract.PARAM_CONFIDENCE)
+            if (!fenceId.startsWith(PolarisContract.FENCE_PREFIX) ||
+                latitude !in -90.0..90.0 || longitude !in -180.0..180.0 || radius <= 0
+            ) return errorBundle("Invalid geofence parameters")
 
             val miGeofence = MiGeofence().apply {
                 setId(fenceId)
@@ -307,21 +249,18 @@ class PolarisProxyProvider : ContentProvider() {
 
             service.addGeofence(miGeofence)
 
-            // Track the fence
-            synchronized(lock) {
-                liveById[fenceId] = PolarisFenceSpec(
-                    fenceId = fenceId,
-                    modeId = modeId,
-                    triggerId = triggerId,
-                    latitude = latitude,
-                    longitude = longitude,
-                    radiusMeters = radius,
-                    transitionType = transitionType,
-                    confidence = confidence
-                )
-            }
+            liveById[fenceId] = PolarisFenceSpec(
+                fenceId = fenceId,
+                modeId = modeId,
+                triggerId = triggerId,
+                latitude = latitude,
+                longitude = longitude,
+                radiusMeters = radius,
+                transitionType = transitionType,
+                confidence = confidence
+            )
 
-            HyperLog.i(TAG, "✓ Added geofence: $fenceId (lat=$latitude, lng=$longitude, r=${radius}m)")
+            HyperLog.i(TAG, "Added geofence: $fenceId")
 
             Bundle().apply {
                 putBoolean(PolarisProxyContract.RESULT_SUCCESS, true)
@@ -337,25 +276,15 @@ class PolarisProxyProvider : ContentProvider() {
             return errorBundle("Missing parameters")
         }
 
-        val service = synchronized(lock) {
-            if (!isConnected) {
-                return errorBundle("Polaris not connected")
-            }
-            geofenceService
-        }
-
-        if (service == null) {
-            return errorBundle("Geofence service is null")
-        }
+        if (!refreshConnectionLocked()) return errorBundle("Polaris not connected")
+        val service = geofenceService ?: return errorBundle("Geofence service is null")
 
         return try {
             val fenceId = extras.getString(PolarisProxyContract.PARAM_FENCE_ID) ?: return errorBundle("Missing fence_id")
 
+            if (!fenceId.startsWith(PolarisContract.FENCE_PREFIX)) return errorBundle("Invalid fence_id")
             service.deleteGeofence(fenceId)
-            
-            synchronized(lock) {
-                liveById.remove(fenceId)
-            }
+            liveById.remove(fenceId)
 
             HyperLog.i(TAG, "✓ Removed geofence: $fenceId")
 
@@ -369,47 +298,23 @@ class PolarisProxyProvider : ContentProvider() {
     }
 
     private fun handleClearAll(): Bundle {
-        val service = synchronized(lock) {
-            if (!isConnected) {
-                return errorBundle("Polaris not connected")
+        if (!refreshConnectionLocked()) return errorBundle("Polaris not connected")
+        val service = geofenceService ?: return errorBundle("Geofence service is null")
+
+        for (fenceId in liveById.keys.toList()) {
+            try {
+                service.deleteGeofence(fenceId)
+                liveById.remove(fenceId)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to remove fence during clear: $fenceId", e)
             }
-            geofenceService
         }
-
-        if (service == null) {
-            return errorBundle("Geofence service is null")
-        }
-
-        return try {
-            val fenceIds = synchronized(lock) {
-                liveById.keys.toList()
-            }
-            
-            fenceIds.forEach { fenceId ->
-                try {
-                    service.deleteGeofence(fenceId)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to remove fence during clear: $fenceId", e)
-                }
-            }
-            
-            synchronized(lock) {
-                liveById.clear()
-            }
-
-            HyperLog.i(TAG, "✓ Cleared all geofences")
-
-            Bundle().apply {
-                putBoolean(PolarisProxyContract.RESULT_SUCCESS, true)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "✗ Failed to clear all geofences", e)
-            errorBundle("Failed to clear all: ${e.message}")
-        }
+        if (liveById.isNotEmpty()) return errorBundle("Some geofences could not be removed")
+        return Bundle().apply { putBoolean(PolarisProxyContract.RESULT_SUCCESS, true) }
     }
 
     private fun handleIsConnected(): Bundle {
-        val connected = synchronized(lock) { isConnected }
+        val connected = synchronized(lock) { refreshConnectionLocked() }
         
         return Bundle().apply {
             putBoolean(PolarisProxyContract.RESULT_SUCCESS, true)
@@ -433,7 +338,7 @@ class PolarisProxyProvider : ContentProvider() {
         
         // Unregister component
         synchronized(lock) {
-            if (isConnected) {
+            if (refreshConnectionLocked()) {
                 try {
                     geofenceService?.unregisterComponent()
                     HyperLog.i(TAG, "✓ Unregistered component from Polaris")
@@ -441,17 +346,10 @@ class PolarisProxyProvider : ContentProvider() {
                     Log.e(TAG, "✗ Failed to unregister component", e)
                 }
             }
+            isConnected = false
+            geofenceService = null
+            polarisManager = null
         }
-        
-        // Unregister receiver
-        geofenceReceiver?.let {
-            try {
-                context?.unregisterReceiver(it)
-            } catch (e: Exception) {
-                HyperLog.d(TAG, "Receiver already unregistered")
-            }
-        }
-        geofenceReceiver = null
     }
 
     // Standard ContentProvider methods - not used, but required

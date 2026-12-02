@@ -1,7 +1,7 @@
 package com.banana.hypermodes.systemserver.executor
 
+import android.annotation.SuppressLint
 import android.content.Context
-import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import android.provider.Settings
 import android.bluetooth.BluetoothManager
@@ -18,14 +18,13 @@ class DeviceController(private val context: Context) {
     private val hotspotController = HotspotController(context)
 
     private fun saveOriginal(key: String, value: Int) {
-        if (Settings.Global.getInt(context.contentResolver, key, -1) == -1) {
+        if (Settings.Global.getString(context.contentResolver, key) == null) {
             Settings.Global.putInt(context.contentResolver, key, value)
         }
     }
 
     private fun takeOriginal(key: String): Int? {
-        val v = Settings.Global.getInt(context.contentResolver, key, -1)
-        if (v == -1) return null
+        val v = Settings.Global.getString(context.contentResolver, key)?.toIntOrNull() ?: return null
         Settings.Global.putString(context.contentResolver, key, null)
         return v
     }
@@ -183,6 +182,8 @@ class DeviceController(private val context: Context) {
             )
             log("applyPreferredSimSlot: switching default data to slot $slot (subId ${target.subscriptionId})")
             callSetDefaultDataSubId(sm, target.subscriptionId)
+        } catch (e: SecurityException) {
+            log("applyPreferredSimSlot: permission denied: ${e.message}")
         } catch (e: Exception) {
             log("applyPreferredSimSlot: failed: ${e.message}")
             e.printStackTrace()
@@ -250,8 +251,13 @@ class DeviceController(private val context: Context) {
 
     private fun setBluetoothEnabled(enabled: Boolean) {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter ?: return
-        @Suppress("DEPRECATION")
-        if (enabled) adapter.enable() else adapter.disable()
+        try {
+            @Suppress("DEPRECATION")
+            val accepted = if (enabled) adapter.enable() else adapter.disable()
+            if (!accepted) log("Bluetooth change was rejected")
+        } catch (e: SecurityException) {
+            log("Bluetooth change denied: ${e.message}")
+        }
     }
 
     /**
@@ -421,6 +427,7 @@ class DeviceController(private val context: Context) {
     /**
      * Fallback: set airplane mode via Settings.Global and broadcast intent.
      */
+    @SuppressLint("MissingPermission") // Called in system_server, which holds INTERACT_ACROSS_USERS.
     private fun setAirplaneModeViaSettings(enabled: Boolean) {
         val cr = context.contentResolver
         Settings.Global.putInt(cr, Settings.Global.AIRPLANE_MODE_ON, if (enabled) 1 else 0)

@@ -51,7 +51,7 @@ fun AppPickerScreen(
     initialSelection: Set<String>,
     singleSelection: Boolean = false,
     onBack: () -> Unit,
-    onSelectionChanged: (Set<String>) -> Unit
+    onSelectionChanged: (Set<String>) -> Boolean
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -194,8 +194,7 @@ fun AppPickerScreen(
                                     onCheckedChange = { on ->
                                         val newApps = if (on) selectedApps + app.packageName
                                         else selectedApps - app.packageName
-                                        selectedApps = newApps
-                                        onSelectionChanged(newApps)
+                                        if (onSelectionChanged(newApps)) selectedApps = newApps
                                     }
                                 )
                             }

@@ -17,10 +17,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.banana.hypermodes.R
-import com.banana.hypermodes.data.Mode
 import com.banana.hypermodes.data.ModeTrigger
-import com.banana.hypermodes.data.ModeTriggerGroup
 import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.banana.hypermodes.data.ImportedIntentStore
@@ -35,12 +35,13 @@ import top.yukonga.miuix.kmp.utils.overScrollVertical
 
 @Composable
 fun IntentTriggerPickerScreen(
-    mode: Mode,
+    selectedTriggers: List<ModeTrigger.Intent>,
     onBack: () -> Unit,
-    onSave: (Mode) -> Unit
+    onSelect: (List<ModeTrigger.Intent>) -> Unit,
+    onRemove: ((ModeTrigger.Intent) -> Unit)? = null
 ) {
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
-    var editedMode by remember { mutableStateOf(mode) }
     var importedConfigs by remember { mutableStateOf(ImportedIntentStore.loadAll(context)) }
     var importedConfig by remember { mutableStateOf<IntentConfig?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
@@ -57,13 +58,15 @@ fun IntentTriggerPickerScreen(
             try {
                 val inputStream = context.contentResolver.openInputStream(it)
                 val fileContent = inputStream?.bufferedReader()?.use { reader -> reader.readText() }
-                if (fileContent != null) {
+                if (fileContent == null) {
+                    Toast.makeText(context, R.string.import_error, Toast.LENGTH_SHORT).show()
+                } else {
                     val config = json.decodeFromString<IntentConfig>(fileContent)
                     importedConfig = config
                     showImportDialog = true
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
+            } catch (_: Exception) {
+                Toast.makeText(context, R.string.import_error, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -107,12 +110,6 @@ fun IntentTriggerPickerScreen(
                 bottom = padding.calculateBottomPadding() + 12.dp
             )
         ) {
-            // Show existing intent triggers
-            val intentTriggers = editedMode.settings.triggerGroups
-                .filterIsInstance<ModeTriggerGroup.Single>()
-                .map { it.trigger }
-                .filterIsInstance<ModeTrigger.Intent>()
-
             @Composable
             fun resolveIntentName(trigger: ModeTrigger.Intent): String {
                 importedConfigs.forEach { config ->
@@ -127,7 +124,7 @@ fun IntentTriggerPickerScreen(
                 return trigger.activateAction ?: stringResource(R.string.trigger_intent)
             }
             
-            if (intentTriggers.isEmpty()) {
+            if (selectedTriggers.isEmpty()) {
                 item {
                     Card(
                         modifier = Modifier
@@ -144,7 +141,7 @@ fun IntentTriggerPickerScreen(
                 }
             }
 
-            intentTriggers.forEach { trigger ->
+            selectedTriggers.forEach { trigger ->
                 item {
                     Card(
                         modifier = Modifier
@@ -168,20 +165,14 @@ fun IntentTriggerPickerScreen(
                                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                                 )
                             }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(
-                                text = stringResource(R.string.delete),
-                                onClick = {
-                                    val newGroups = editedMode.settings.triggerGroups.filterNot {
-                                        it is ModeTriggerGroup.Single && it.trigger == trigger
-                                    }
-                                    editedMode = editedMode.copy(
-                                        settings = editedMode.settings.copy(triggerGroups = newGroups)
-                                    )
-                                    onSave(editedMode)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (onRemove != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                TextButton(
+                                    text = stringResource(R.string.delete),
+                                    onClick = { onRemove(trigger) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }
@@ -198,12 +189,11 @@ fun IntentTriggerPickerScreen(
                 }
                 importedConfigs.forEach { config ->
                     val missingIntents = config.intents.filter { action ->
-                        editedMode.settings.triggerGroups.none { group ->
-                            group is ModeTriggerGroup.Single &&
-                                group.trigger is ModeTrigger.Intent &&
-                                group.trigger.packageName == config.packageName &&
-                                action.intents.any { it == group.trigger.activateAction || it == group.trigger.deactivateAction }
-                        }
+                        action.intents.any { it.isNotBlank() } &&
+                            selectedTriggers.none { trigger ->
+                                trigger.packageName == config.packageName &&
+                                    action.intents.any { it == trigger.activateAction || it == trigger.deactivateAction }
+                            }
                     }
                     item {
                         Card(
@@ -219,12 +209,7 @@ fun IntentTriggerPickerScreen(
                                             packageName = config.packageName
                                         )
                                     }
-                                    val newGroups = newTriggers.map { ModeTriggerGroup.Single(it) }
-                                    val combined = editedMode.settings.triggerGroups + newGroups
-                                    editedMode = editedMode.copy(
-                                        settings = editedMode.settings.copy(triggerGroups = combined)
-                                    )
-                                    onSave(editedMode)
+                                    onSelect(newTriggers)
                                 }
                         ) {
                             Column(
@@ -294,10 +279,13 @@ fun IntentTriggerPickerScreen(
                             text = stringResource(R.string.import_confirmed),
                             onClick = {
                                 importedConfig?.let { config ->
-                                    ImportedIntentStore.save(context, config)
-                                    importedConfigs = ImportedIntentStore.loadAll(context)
+                                    if (ImportedIntentStore.save(context, config)) {
+                                        importedConfigs = ImportedIntentStore.loadAll(context)
+                                        showImportDialog = false
+                                    } else {
+                                        Toast.makeText(context, R.string.import_error, Toast.LENGTH_SHORT).show()
+                                    }
                                 }
-                                showImportDialog = false
                             },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary()

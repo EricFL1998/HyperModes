@@ -82,60 +82,28 @@ class NotificationFilterHook(private val module: XposedModule) {
             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
             .intercept(object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
-                    try {
-                        // Get current active mode
-                        val activeMode = RoutineCoreEngine.getInstance().getCurrentActiveMode()
-
-                        // If no mode is active, proceed normally
-                        if (activeMode == null) {
-                            return chain.proceed()
-                        }
-
-                        val notificationConfig = activeMode.notification
-
-                        // If DND level is ALARMS, let system handle it (standard priority logic)
-                        if (notificationConfig.dndLevel == DndLevel.ALARMS) {
-                            return chain.proceed()
-                        }
-
-                        // If DND is disabled AND no custom whitelist is provided, let system handle it
-                        if (notificationConfig.dndLevel == DndLevel.DISABLED && notificationConfig.allowedApps.isEmpty()) {
-                            return chain.proceed()
-                        }
-
-                        // Extract package name from NotificationRecord
-                        val record = chain.getArg(0)
-                        val packageName = try {
-                            extractPackageName(record)
-                        } catch (e: Exception) {
-                            log("Failed to extract package name: ${e.message}")
-                            return chain.proceed()
-                        }
-
-                        // Check if package is in the allowed apps whitelist
-                        val muteOverride = notificationMuteOverride(notificationConfig, packageName)
-
-                        if (muteOverride == null) {
-                            // Whitelisting only bypasses HyperModes filtering. Preserve
-                            // OS4's own silent/group/rate-limit/DND decisions.
-                            log("Allowing notification from $packageName (mode=${activeMode.name})")
-                            return chain.proceed()
-                        } else {
-                            // OS4 uses 512 for the native "record is intercepted"
-                            // branch. Use that defined reason instead of an unknown bit.
-                            log("Muting notification from $packageName (mode=${activeMode.name})")
-                            return muteOverride
-                        }
+                    val decision = try {
+                        muteOverride(chain.getArg(0))
                     } catch (t: Throwable) {
                         log("Error in notification filter hook: ${t.message}")
-                        t.printStackTrace()
-                        // On error, proceed normally to avoid breaking notification system
-                        return chain.proceed()
+                        null
                     }
+                    return decision ?: chain.proceed()
                 }
             })
 
         log("shouldMuteNotificationLocked hooked successfully")
+    }
+
+    private fun muteOverride(record: Any): Int? {
+        val activeMode = RoutineCoreEngine.getInstance().getCurrentActiveMode() ?: return null
+        val config = activeMode.notification
+        if (!shouldFilter(config)) return null
+
+        val packageName = extractPackageName(record)
+        return notificationMuteOverride(config, packageName).also { decision ->
+            if (decision != null) log("Muting notification from $packageName (mode=${activeMode.name})")
+        }
     }
 
     /**
@@ -171,16 +139,12 @@ class NotificationFilterHook(private val module: XposedModule) {
             notificationConfig: NotificationConfig?,
             packageName: String
         ): Int? {
-            if (notificationConfig == null) return null
-            if (notificationConfig.dndLevel == DndLevel.ALARMS) return null
-            if (notificationConfig.dndLevel == DndLevel.DISABLED &&
-                notificationConfig.allowedApps.isEmpty()
-            ) return null
-            return if (packageName in notificationConfig.allowedApps) {
-                null
-            } else {
-                MUTE_REASON_INTERCEPTED
-            }
+            if (notificationConfig == null || !shouldFilter(notificationConfig)) return null
+            return if (packageName in notificationConfig.allowedApps) null else MUTE_REASON_INTERCEPTED
         }
+
+        private fun shouldFilter(config: NotificationConfig): Boolean =
+            config.dndLevel != DndLevel.ALARMS &&
+                (config.dndLevel != DndLevel.DISABLED || config.allowedApps.isNotEmpty())
     }
 }

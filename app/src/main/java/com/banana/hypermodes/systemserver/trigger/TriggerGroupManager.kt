@@ -1,14 +1,12 @@
 package com.banana.hypermodes.systemserver.trigger
 
 import android.content.Context
-import android.util.Log
 import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.systemserver.RoutineCoreEngine
 import com.banana.hypermodes.systemserver.config.ModeConfig
 import com.banana.hypermodes.systemserver.config.TriggerGroup
 import com.banana.hypermodes.systemserver.config.ComplexTrigger
 import com.banana.hypermodes.systemserver.config.ModeType
-import java.util.Calendar
 
 /**
  * Manages TriggerGroup v2.0 logic.
@@ -43,14 +41,14 @@ class TriggerGroupManager(
     private val groupStates = mutableMapOf<String, MutableMap<Int, Boolean>>()
 
     fun init(modes: List<ModeConfig>) {
-        allModes = modes
-        updateSubManagers()
-        checkAllConditions()
-        recheckAll()
+        updateModes(modes)
     }
 
     fun updateModes(modes: List<ModeConfig>) {
         allModes = modes
+        val modeIds = modes.mapTo(mutableSetOf()) { it.id }
+        triggerStates.keys.retainAll(modeIds)
+        groupStates.keys.retainAll(modeIds)
         updateSubManagers()
         checkAllConditions()
         recheckAll()
@@ -67,7 +65,7 @@ class TriggerGroupManager(
     }
 
     private fun updateSubManagers() {
-                val wifiConfigs = mutableMapOf<String, List<String>>()
+        val wifiConfigs = mutableMapOf<String, List<String>>()
         val appConfigs = mutableMapOf<String, List<String>>()
         val bluetoothConfigs = mutableMapOf<String, Pair<List<String>, Boolean>>()
         val musicModeIds = mutableSetOf<String>()
@@ -92,7 +90,7 @@ class TriggerGroupManager(
                     
                     when (trigger) {
                         is ComplexTrigger.Wifi -> {
-                                                        wifiConfigs[triggerKey] = trigger.ssids
+                            wifiConfigs[triggerKey] = trigger.ssids
                         }
                         is ComplexTrigger.App -> {
                             appConfigs[triggerKey] = trigger.packageNames
@@ -154,7 +152,6 @@ class TriggerGroupManager(
 
     private fun checkAllConditions() {
         wifiManager.check()
-        appManager.check()
         bluetoothManager.check()
         musicManager.check()
         batteryManager.check()
@@ -170,6 +167,7 @@ class TriggerGroupManager(
         val groupIdx = triggerKey.indexOf(groupMarker)
         if (groupIdx < 0) return
         val modeId = triggerKey.substring(0, groupIdx)
+        if (allModes.none { it.id == modeId }) return
 
         // Update trigger state
         val modeStates = triggerStates.getOrPut(modeId) { mutableMapOf() }
@@ -181,7 +179,14 @@ class TriggerGroupManager(
     /** 重新评估一个模式的触发器组满足度，并在上升/下降沿激活/停用模式。 */
     private fun recomputeGroups(modeId: String) {
         val mode = allModes.find { it.id == modeId } ?: return
-        if (mode.triggerGroups.isEmpty()) return
+        if (mode.triggerGroups.isEmpty() || mode.type == ModeType.DYNAMIC_TRIGGER) {
+            triggerStates.remove(modeId)
+            val wasActive = groupStates.remove(modeId)?.values?.any { it } == true
+            if (wasActive && mode.type != ModeType.DYNAMIC_TRIGGER) {
+                engine.deactivateMode(modeId, isManualDismiss = false)
+            }
+            return
+        }
 
         val groups = groupStates.getOrPut(modeId) { mutableMapOf() }
         val wasAnyGroupActive = groups.values.any { it }
@@ -194,7 +199,7 @@ class TriggerGroupManager(
 
             // Check if ALL triggers in this group are active (AND logic)。
             // Time 触发直接按当前时间窗判断，不依赖子管理器上报。
-            val allActive = triggers.all { trigger ->
+            val allActive = triggers.isNotEmpty() && triggers.all { trigger ->
                 when (trigger) {
                     is ComplexTrigger.Time -> isTimeActive(trigger)
                     else -> triggerStates[modeId]
@@ -226,43 +231,11 @@ class TriggerGroupManager(
 
     /** 判断 Time 触发当前是否处于时间窗内（跨天支持，1=周一 .. 7=周日）。 */
     private fun isTimeActive(trigger: ComplexTrigger.Time): Boolean {
-        val start = parseTime(trigger.startTime) ?: return false
-        val end = parseTime(trigger.endTime) ?: return false
-        val startMin = start.first * 60 + start.second
-        val endMin = end.first * 60 + end.second
-        if (startMin == endMin) return true
-
-        val now = Calendar.getInstance()
-        val curMin = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
         val repeatDays = trigger.repeatDays
             .filter { it in 1..7 }
             .takeIf { it.isNotEmpty() }
             ?: ALL_DAYS
-
-        val inWindow = if (endMin < startMin) {
-            curMin >= startMin || curMin < endMin
-        } else {
-            curMin >= startMin && curMin < endMin
-        }
-        if (!inWindow) return false
-
-        val dayOfWeek = now.get(Calendar.DAY_OF_WEEK)
-        val curDay = if (dayOfWeek == Calendar.SUNDAY) 7 else dayOfWeek - 1
-        val effectiveDay = if (endMin < startMin && curMin < endMin) {
-            if (curDay == 1) 7 else curDay - 1
-        } else {
-            curDay
-        }
-        return repeatDays.contains(effectiveDay)
-    }
-
-    private fun parseTime(time: String): Pair<Int, Int>? {
-        val parts = time.split(":")
-        if (parts.size != 2) return null
-        val hour = parts[0].toIntOrNull() ?: return null
-        val minute = parts[1].toIntOrNull() ?: return null
-        if (hour !in 0..23 || minute !in 0..59) return null
-        return hour to minute
+        return ModeScheduleWindow.contains(trigger.startTime, trigger.endTime, repeatDays, fullDayWhenEqual = true)
     }
 
     fun release() {

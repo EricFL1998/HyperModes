@@ -27,10 +27,13 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 fun DisplayOptionsScreen(
     mode: Mode,
     onBack: () -> Unit,
-    onSave: (Mode) -> Unit
+    onSave: (Mode) -> Boolean
 ) {
     val context = LocalContext.current
     var editedMode by remember { mutableStateOf(mode) }
+    fun saveModeChange(updated: Mode) {
+        if (onSave(updated)) editedMode = updated
+    }
     BackHandler(onBack = onBack)
 
     val scrollBehavior = MiuixScrollBehavior()
@@ -123,18 +126,16 @@ fun DisplayOptionsScreen(
                     subtitle = stringResource(R.string.theme_option_desc),
                     selected = editedMode.settings.darkMode != null,
                     onToggle = { enabled ->
-                        editedMode = editedMode.copy(
+                        saveModeChange(editedMode.copy(
                             settings = editedMode.settings.copy(darkMode = if (enabled) 1 else null)
-                        )
-                        onSave(editedMode)
+                        ))
                     },
                     value = editedMode.settings.darkMode ?: 1,
                     options = themeOptions,
                     onValueChange = { value ->
-                        editedMode = editedMode.copy(
+                        saveModeChange(editedMode.copy(
                             settings = editedMode.settings.copy(darkMode = value)
-                        )
-                        onSave(editedMode)
+                        ))
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
@@ -148,18 +149,16 @@ fun DisplayOptionsScreen(
                         subtitle = stringResource(R.string.aod_option_desc),
                         selected = editedMode.settings.enableAod != null,
                         onToggle = { enabled ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableAod = if (enabled) true else null)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         value = editedMode.settings.enableAod ?: true,
                         options = booleanOptions,
                         onValueChange = { value ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableAod = value)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -173,18 +172,16 @@ fun DisplayOptionsScreen(
                     subtitle = stringResource(R.string.grayscale_mode_desc),
                     selected = editedMode.settings.enableGrayscale != null,
                     onToggle = { enabled ->
-                        editedMode = editedMode.copy(
+                        saveModeChange(editedMode.copy(
                             settings = editedMode.settings.copy(enableGrayscale = if (enabled) true else null)
-                        )
-                        onSave(editedMode)
+                        ))
                     },
                     value = editedMode.settings.enableGrayscale ?: true,
                     options = booleanOptions,
                     onValueChange = { value ->
-                        editedMode = editedMode.copy(
+                        saveModeChange(editedMode.copy(
                             settings = editedMode.settings.copy(enableGrayscale = value)
-                        )
-                        onSave(editedMode)
+                        ))
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
@@ -198,20 +195,18 @@ fun DisplayOptionsScreen(
                         subtitle = stringResource(R.string.refresh_rate_option_desc),
                         selected = editedMode.settings.enableRefreshRate == true,
                         onToggle = { enabled ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableRefreshRate = if (enabled) true else null)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         value = editedMode.settings.refreshRate,
                         options = (supportedRates + editedMode.settings.refreshRate).distinct().sorted().map { rate ->
                             rate to stringResource(R.string.refresh_rate_unit, rate)
                         },
                         onValueChange = { rate ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(refreshRate = rate)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -226,18 +221,16 @@ fun DisplayOptionsScreen(
                         subtitle = stringResource(R.string.eye_care_mode_desc),
                         selected = editedMode.settings.enableEyeCare != null,
                         onToggle = { enabled ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableEyeCare = if (enabled) true else null)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         value = editedMode.settings.enableEyeCare ?: true,
                         options = booleanOptions,
                         onValueChange = { value ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableEyeCare = value)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -252,18 +245,16 @@ fun DisplayOptionsScreen(
                         subtitle = stringResource(R.string.adaptive_refresh_rate_pro_desc),
                         selected = editedMode.settings.enableAdaptiveRefreshRatePro != null,
                         onToggle = { enabled ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableAdaptiveRefreshRatePro = if (enabled) true else null)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         value = editedMode.settings.enableAdaptiveRefreshRatePro ?: true,
                         options = booleanOptions,
                         onValueChange = { value ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableAdaptiveRefreshRatePro = value)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -278,18 +269,16 @@ fun DisplayOptionsScreen(
                         subtitle = stringResource(R.string.raise_to_wake_desc),
                         selected = editedMode.settings.enableRaiseToWake != null,
                         onToggle = { enabled ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableRaiseToWake = if (enabled) true else null)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         value = editedMode.settings.enableRaiseToWake ?: true,
                         options = booleanOptions,
                         onValueChange = { value ->
-                            editedMode = editedMode.copy(
+                            saveModeChange(editedMode.copy(
                                 settings = editedMode.settings.copy(enableRaiseToWake = value)
-                            )
-                            onSave(editedMode)
+                            ))
                         },
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -303,18 +292,16 @@ fun DisplayOptionsScreen(
                     subtitle = stringResource(R.string.wake_for_notifications_desc),
                     selected = editedMode.settings.enableWakeForNotifications != null,
                     onToggle = { enabled ->
-                        editedMode = editedMode.copy(
+                        saveModeChange(editedMode.copy(
                             settings = editedMode.settings.copy(enableWakeForNotifications = if (enabled) true else null)
-                        )
-                        onSave(editedMode)
+                        ))
                     },
                     value = editedMode.settings.enableWakeForNotifications ?: true,
                     options = booleanOptions,
                     onValueChange = { value ->
-                        editedMode = editedMode.copy(
+                        saveModeChange(editedMode.copy(
                             settings = editedMode.settings.copy(enableWakeForNotifications = value)
-                        )
-                        onSave(editedMode)
+                        ))
                     },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )

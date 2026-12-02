@@ -216,6 +216,7 @@
     <string name="automation_execution_nfc_scanned">Scanned NFC tag: %1$s</string>
     <string name="automation_execution_nfc_waiting">Waiting for NFC tag</string>
     <string name="automation_execution_unknown_trigger">Unknown trigger type</string>
+    <string name="automation_execution_unsupported_block">Unsupported automation block: %1$s</string>
     <string name="automation_execution_no_trigger_actions">Trigger matched. There are no actions inside it.</string>
     <string name="automation_execution_trigger_skipped">Trigger did not match. Its actions were skipped.</string>
     <string name="automation_execution_setting_value">%1$s set to %2$s</string>

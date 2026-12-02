@@ -200,6 +200,9 @@ class BluetoothTriggerManager(
         return try {
             val bluetoothClass = device.bluetoothClass
             bluetoothClass?.deviceClass == android.bluetooth.BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO
+        } catch (e: SecurityException) {
+            HyperLog.d(TAG, "Bluetooth class access denied: ${e.message}")
+            false
         } catch (e: Exception) {
             HyperLog.d(TAG, "Error checking car audio device: ${e.message}")
             false

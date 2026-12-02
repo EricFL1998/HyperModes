@@ -102,9 +102,9 @@ import com.banana.hypermodes.automation.SavedAutomation
 fun AutomationEditorScreen(
     automation: SavedAutomation,
     onBack: () -> Unit,
-    onSave: (List<AutomationBlock>) -> Unit = {},
+    onSave: (List<AutomationBlock>) -> Boolean = { true },
     onRename: (SavedAutomation) -> Unit = {},
-    onDelete: (SavedAutomation) -> Unit = {}
+    onDelete: (SavedAutomation) -> Boolean = { true }
 ) {
     var blocks by remember { mutableStateOf(automation.blocks) }
     var showAddActionDialog by remember { mutableStateOf(false) }
@@ -129,7 +129,8 @@ fun AutomationEditorScreen(
         uri?.let { target ->
             try {
                 val jsonString = AutomationStore.exportToJson(automation.copy(blocks = blocks))
-                context.contentResolver.openOutputStream(target)?.use { out ->
+                val output = checkNotNull(context.contentResolver.openOutputStream(target))
+                output.use { out ->
                     out.write(jsonString.toByteArray(Charsets.UTF_8))
                 }
                 Toast.makeText(context, R.string.export_automation_success, Toast.LENGTH_SHORT).show()
@@ -231,10 +232,10 @@ fun AutomationEditorScreen(
 
     // System back button must return to the automation list the same way the
     // top-bar back arrow does (auto-save + navigate back).
-    BackHandler {
-        onSave(blocks)
-        onBack()
+    fun saveAndExit() {
+        if (blocks == automation.blocks || onSave(blocks)) onBack()
     }
+    BackHandler(onBack = ::saveAndExit)
 
     GlassPageScaffold(
         topBar = {
@@ -244,10 +245,7 @@ fun AutomationEditorScreen(
                 title = stringResource(R.string.automation_title),
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
-                    GlassBackButton(onClick = {
-                        onSave(blocks)
-                        onBack()
-                    })
+                    GlassBackButton(onClick = ::saveAndExit)
                 },
                 actions = {
                     IconButton(
@@ -371,9 +369,10 @@ fun AutomationEditorScreen(
                     TextButton(
                         text = stringResource(R.string.delete),
                         onClick = {
-                            showDeleteConfirm = false
-                            onDelete(automation)
-                            onBack()
+                            if (onDelete(automation)) {
+                                showDeleteConfirm = false
+                                onBack()
+                            }
                         },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.textButtonColorsPrimary()
@@ -617,7 +616,8 @@ fun AutomationEditorScreen(
                     key = req.paramKey,
                     value = selected.sorted().joinToString(",")
                 )
-                appPickRequest = null
+                if (req.single) appPickRequest = null
+                true
             }
         )
     }

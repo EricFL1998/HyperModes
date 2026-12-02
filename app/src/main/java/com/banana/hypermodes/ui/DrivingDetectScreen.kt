@@ -37,7 +37,7 @@ import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 fun DrivingDetectScreen(
     mode: Mode,
     onBack: () -> Unit,
-    onSave: (Mode) -> Unit
+    onSave: (Mode) -> Boolean
 ) {
     BackHandler(onBack = onBack)
     var editedMode by remember { mutableStateOf(mode) }
@@ -52,10 +52,11 @@ fun DrivingDetectScreen(
     }
 
     fun select(detectMode: Int) {
-        editedMode = editedMode.copy(
+        val updated = editedMode.copy(
             settings = editedMode.settings.copy(drivingDetectMode = detectMode)
         )
-        onSave(editedMode)
+        if (!onSave(updated)) return
+        editedMode = updated
         permissionLauncher.launch(
             when (detectMode) {
                 DRIVING_DETECT_MOTION_BLUETOOTH -> arrayOf(

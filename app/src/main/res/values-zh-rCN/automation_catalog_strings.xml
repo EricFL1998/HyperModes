@@ -216,6 +216,7 @@
     <string name="automation_execution_nfc_scanned">扫描到 NFC 标签：%1$s</string>
     <string name="automation_execution_nfc_waiting">等待 NFC 标签</string>
     <string name="automation_execution_unknown_trigger">未知触发类型</string>
+    <string name="automation_execution_unsupported_block">不支持的自动化操作块：%1$s</string>
     <string name="automation_execution_no_trigger_actions">触发条件满足，无作用域内操作</string>
     <string name="automation_execution_trigger_skipped">触发条件未满足，跳过作用域内操作</string>
     <string name="automation_execution_setting_value">已将%1$s设为%2$s</string>

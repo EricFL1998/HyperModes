@@ -11,9 +11,13 @@ import kotlinx.serialization.json.Json
 /** 持久化 DTO：与 Compose Color 解耦，便于序列化。 */
 @Serializable
 data class AutomationConfigDto(
-    val version: Int = 2,
+    val version: Int = VERSION,
     val automations: List<SavedAutomationDto>
-)
+) {
+    companion object {
+        internal const val VERSION = 2
+    }
+}
 
 @Serializable
 data class SavedAutomationDto(
@@ -67,41 +71,57 @@ object AutomationStore {
 
     fun load(context: Context): List<SavedAutomation> {
         return try {
-            val jsonString = Settings.Global.getString(context.contentResolver, CONFIG_KEY)
-                ?: return emptyList()
-            val config = json.decodeFromString<AutomationConfigDto>(jsonString)
-            config.automations.map { it.toAutomation() }
+            read(context)
         } catch (e: Exception) {
             Log.w(TAG, "load failed, returning empty", e)
             emptyList()
         }
     }
 
-    fun save(context: Context, automations: List<SavedAutomation>) {
-        try {
-            val config = AutomationConfigDto(
-                automations = automations.map { it.toDto() }
-            )
-            val jsonString = json.encodeToString(config)
-            Settings.Global.putString(context.contentResolver, CONFIG_KEY, jsonString)
-        } catch (e: Exception) {
-            Log.e(TAG, "save failed", e)
+    private fun read(context: Context): List<SavedAutomation> {
+        val jsonString = Settings.Global.getString(context.contentResolver, CONFIG_KEY) ?: return emptyList()
+        val config = json.decodeFromString<AutomationConfigDto>(jsonString)
+        require(config.version <= AutomationConfigDto.VERSION) { "Unsupported automation config version" }
+        return config.automations.map { it.toAutomation() }
+    }
+
+    @Synchronized
+    fun save(context: Context, automations: List<SavedAutomation>): Boolean = try {
+        val config = AutomationConfigDto(automations = automations.map { it.toDto() })
+        Settings.Global.putString(context.contentResolver, CONFIG_KEY, json.encodeToString(config))
+    } catch (e: Exception) {
+        Log.e(TAG, "save failed", e)
+        false
+    }
+
+    fun add(context: Context, automation: SavedAutomation): Boolean = edit(context) { current ->
+        if (current.any { it.id == automation.id }) null else current + automation
+    }
+
+    fun update(context: Context, automation: SavedAutomation): Boolean =
+        update(context, automation.id) { automation }
+
+    fun update(context: Context, automationId: String, transform: (SavedAutomation) -> SavedAutomation): Boolean =
+        edit(context) { current ->
+            val existing = current.firstOrNull { it.id == automationId } ?: return@edit null
+            val updated = transform(existing).copy(id = existing.id)
+            current.map { if (it.id == automationId) updated else it }
         }
+
+    fun delete(context: Context, automationId: String): Boolean = edit(context) { current ->
+        current.filterNot { it.id == automationId }
     }
 
-    fun add(context: Context, automation: SavedAutomation) {
-        val current = load(context)
-        save(context, current + automation)
-    }
-
-    fun update(context: Context, automation: SavedAutomation) {
-        val current = load(context)
-        save(context, current.map { if (it.id == automation.id) automation else it })
-    }
-
-    fun delete(context: Context, automationId: String) {
-        val current = load(context)
-        save(context, current.filter { it.id != automationId })
+    @Synchronized
+    private fun edit(context: Context, transform: (List<SavedAutomation>) -> List<SavedAutomation>?): Boolean {
+        return try {
+            val current = read(context)
+            val updated = transform(current) ?: return false
+            updated == current || save(context, updated)
+        } catch (e: Exception) {
+            Log.e(TAG, "automation edit failed", e)
+            false
+        }
     }
 
     /** 将单个自动化导出为 JSON 字符串。 */
@@ -157,7 +177,7 @@ internal fun AutomationBlock.toDto(): BlockDto = BlockDto(
 
 internal fun BlockDto.toBlock(): AutomationBlock = AutomationBlock(
     id = id,
-    type = BlockType.fromId(typeId) ?: BlockType.OpenApp,
+    type = BlockType.fromId(typeId) ?: BlockType.Unsupported(typeId),
     label = label,
     icon = icon,
     iconColor = Color(iconColorArgb.toULong()),

@@ -1,9 +1,12 @@
 package com.banana.hypermodes.ui.components
 
+import android.annotation.SuppressLint
 import android.app.WallpaperManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Environment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -325,6 +328,9 @@ private fun rememberWallpaperBitmap(
     }
 }
 
+// The system snapshot is preferred. The live fallback is available only to callers
+// granted wallpaper read access by the device.
+@SuppressLint("MissingPermission")
 private fun loadWallpaperBitmap(
     context: Context,
     configuredPath: String?,
@@ -333,6 +339,10 @@ private fun loadWallpaperBitmap(
     if (!configuredPath.isNullOrEmpty()) {
         return runCatching { BitmapFactory.decodeFile(configuredPath) }.getOrNull()
     }
+    if (!Environment.isExternalStorageManager() &&
+        context.checkSelfPermission("android.permission.READ_WALLPAPER_INTERNAL") != PackageManager.PERMISSION_GRANTED
+    ) return null
+
     return runCatching {
         val wm = WallpaperManager.getInstance(context)
         wm.getDrawable(which)?.let { drawable ->
