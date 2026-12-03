@@ -242,7 +242,6 @@ private fun CatcherScreen(state: CatcherState) {
     val scheme = MiuixTheme.colorScheme
     val scrollBehavior = MiuixScrollBehavior()
     val contentBackdrop = rememberLayerBackdrop(backgroundColor = scheme.surface)
-    val panelBackdrop = rememberLayerBackdrop(backgroundColor = scheme.background)
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
     var selectedRecord by remember { mutableStateOf<CaptureRecord?>(null) }
     val search = rememberTextFieldState()
@@ -279,7 +278,6 @@ private fun CatcherScreen(state: CatcherState) {
     }
 
     Scaffold(
-        modifier = Modifier.layerBackdrop(panelBackdrop),
         topBar = {
             GlassTopAppBar(
                 title = stringResource(R.string.app_name),
@@ -332,8 +330,10 @@ private fun CatcherScreen(state: CatcherState) {
                         }
                         Column {
                             Text(stringResource(R.string.target), style = MiuixTheme.textStyles.body2, color = scheme.onSurfaceVariantSummary)
-                            Text(state.target?.label ?: stringResource(R.string.choose_app), style = MiuixTheme.textStyles.title3)
-                            state.target?.let { Text(it.packageName, style = MiuixTheme.textStyles.body2, color = scheme.onSurfaceVariantSummary) }
+                            state.target?.let { app ->
+                                Text(app.label, style = MiuixTheme.textStyles.title3)
+                                Text(app.packageName, style = MiuixTheme.textStyles.body2, color = scheme.onSurfaceVariantSummary)
+                            }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             GlassLabelButton(
@@ -407,69 +407,70 @@ private fun CatcherScreen(state: CatcherState) {
                 EventCard(record.intent) { selectedRecord = record }
             }
         }
-    }
 
-    when (panel) {
-        Panel.Apps -> AppPicker(
-            backdrop = panelBackdrop, apps = state.apps,
-            onDismiss = { panel = null },
-            onSelect = { app -> state.selectApp(app); panel = null }
-        )
-        Panel.RawLogs -> Sheet(panelBackdrop, R.string.raw_logs, onDismiss = { panel = null }) {
-            val lines = state.rawLogs.asReversed()
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().fillMaxHeight(.65f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(lines) { line -> LogText(line) }
-            }
-        }
-        Panel.Export -> FileSheet(
-            backdrop = panelBackdrop,
-            title = R.string.export,
-            initialName = "intent-capture",
-            needsActionName = true,
-            busy = state.writing,
-            onDismiss = { panel = null },
-            onSave = state::prepareExport
-        ) {
-            Text(stringResource(R.string.export_hint), style = MiuixTheme.textStyles.body2)
-        }
-        Panel.Merge -> FileSheet(
-            backdrop = panelBackdrop,
-            title = R.string.merge,
-            initialName = "merged-intents",
-            needsActionName = false,
-            busy = state.writing,
-            canSave = state.mergeFiles.size >= 2,
-            onDismiss = { panel = null },
-            onSave = { name, _ ->
-                state.prepareMerge(context, name)
-            }
-        ) {
-            Text(stringResource(R.string.merge_files_selected, state.mergeFiles.size))
-            if (state.mergeFiles.size < 2) Text(stringResource(R.string.merge_need_two))
-        }
-        Panel.Clear -> GlassDialog(
-            backdrop = panelBackdrop,
-            title = stringResource(R.string.clear),
-            show = true,
-            onDismissRequest = { panel = null }
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(stringResource(R.string.clear_confirm))
-                DialogActions(onCancel = { panel = null }) { modifier ->
-                    GlassLabelButton(R.string.clear, modifier = modifier, destructive = true, onClick = {
-                        state.clear()
-                        panel = null
-                    })
+        // Miuix registers overlays with the surrounding Scaffold.
+        when (panel) {
+            Panel.Apps -> AppPicker(
+                backdrop = contentBackdrop, apps = state.apps,
+                onDismiss = { panel = null },
+                onSelect = { app -> state.selectApp(app); panel = null }
+            )
+            Panel.RawLogs -> Sheet(contentBackdrop, R.string.raw_logs, onDismiss = { panel = null }) {
+                val lines = state.rawLogs.asReversed()
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(.65f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(lines) { line -> LogText(line) }
                 }
             }
+            Panel.Export -> FileSheet(
+                backdrop = contentBackdrop,
+                title = R.string.export,
+                initialName = "intent-capture",
+                needsActionName = true,
+                busy = state.writing,
+                onDismiss = { panel = null },
+                onSave = state::prepareExport
+            ) {
+                Text(stringResource(R.string.export_hint), style = MiuixTheme.textStyles.body2)
+            }
+            Panel.Merge -> FileSheet(
+                backdrop = contentBackdrop,
+                title = R.string.merge,
+                initialName = "merged-intents",
+                needsActionName = false,
+                busy = state.writing,
+                canSave = state.mergeFiles.size >= 2,
+                onDismiss = { panel = null },
+                onSave = { name, _ ->
+                    state.prepareMerge(context, name)
+                }
+            ) {
+                Text(stringResource(R.string.merge_files_selected, state.mergeFiles.size))
+                if (state.mergeFiles.size < 2) Text(stringResource(R.string.merge_need_two))
+            }
+            Panel.Clear -> GlassDialog(
+                backdrop = contentBackdrop,
+                title = stringResource(R.string.clear),
+                show = true,
+                onDismissRequest = { panel = null }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Text(stringResource(R.string.clear_confirm))
+                    DialogActions(onCancel = { panel = null }) { modifier ->
+                        GlassLabelButton(R.string.clear, modifier = modifier, destructive = true, onClick = {
+                            state.clear()
+                            panel = null
+                        })
+                    }
+                }
+            }
+            null -> Unit
         }
-        null -> Unit
-    }
-    selectedRecord?.let { record ->
-        EventDetails(panelBackdrop, record.intent, onDismiss = { selectedRecord = null })
+        selectedRecord?.let { record ->
+            EventDetails(contentBackdrop, record.intent, onDismiss = { selectedRecord = null })
+        }
     }
 }
 
