@@ -18,7 +18,7 @@
     <string name="event_count">%1$d 条</string>
     <string name="empty_title">暂无捕获记录</string>
     <string name="empty_hint">选择应用并开始捕获，然后操作目标应用。新记录会显示在这里。</string>
-    <string name="waiting_hint">操作目标应用后，匹配的记录会显示在这里。</string>
+    <string name="waiting_hint">操作目标应用后，系统日志中有记录的意图会显示在这里。</string>
     <string name="search_intents">搜索捕获记录</string>
     <string name="no_matches">没有匹配的记录</string>
     <string name="clear">清空记录</string>

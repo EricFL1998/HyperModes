@@ -16,6 +16,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -521,9 +522,19 @@ private fun SearchField(state: TextFieldState, label: Int) {
 @Composable
 private fun AppPicker(backdrop: Backdrop, apps: List<AppInfo>?, onDismiss: () -> Unit, onSelect: (AppInfo) -> Unit) {
     val query = rememberTextFieldState()
-    val filtered = apps?.filter {
-        val text = query.text.toString().trim()
-        it.label.contains(text, ignoreCase = true) || it.packageName.contains(text, ignoreCase = true)
+    val searchText = query.text.toString().trim()
+    val resultsState = rememberLazyListState()
+    LaunchedEffect(searchText) { resultsState.requestScrollToItem(0) }
+    val filtered = remember(apps, searchText) {
+        if (searchText.isEmpty()) {
+            apps
+        } else {
+            apps?.filter { app ->
+                app.label.contains(searchText, ignoreCase = true) || app.packageName.contains(searchText, ignoreCase = true)
+            }?.sortedBy { app ->
+                !app.packageName.equals(searchText, ignoreCase = true)
+            }
+        }
     }
     Sheet(backdrop, R.string.choose_app, onDismiss) {
         SearchField(query, R.string.search_apps)
@@ -536,6 +547,7 @@ private fun AppPicker(backdrop: Backdrop, apps: List<AppInfo>?, onDismiss: () ->
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(.66f),
+                state = resultsState,
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filtered, key = AppInfo::packageName) { app ->

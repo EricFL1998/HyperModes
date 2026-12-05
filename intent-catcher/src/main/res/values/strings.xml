@@ -18,7 +18,7 @@
     <string name="event_count">%1$d events</string>
     <string name="empty_title">No captured events</string>
     <string name="empty_hint">Choose an app, start capture, and use the target app. New events appear here.</string>
-    <string name="waiting_hint">Use the target app to generate matching events.</string>
+    <string name="waiting_hint">Use the target app. Intents recorded in the system log will appear here.</string>
     <string name="search_intents">Search captured events</string>
     <string name="no_matches">No matching events</string>
     <string name="clear">Clear events</string>

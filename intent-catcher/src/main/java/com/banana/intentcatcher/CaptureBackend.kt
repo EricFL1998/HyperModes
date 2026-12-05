@@ -1,8 +1,6 @@
 package com.banana.intentcatcher
 
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +36,8 @@ data class CapturedIntent(
 
 internal fun loadInstalledApps(context: Context): List<AppInfo> {
     val packageManager = context.packageManager
-    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return packageManager.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-        .map { AppInfo(it.activityInfo.packageName, it.loadLabel(packageManager).toString()) }
-        .distinctBy { it.packageName }
+    return packageManager.getInstalledApplications(0)
+        .map { AppInfo(it.packageName, it.loadLabel(packageManager).toString()) }
         .sortedBy { it.label.lowercase() }
 }
 
@@ -90,6 +86,7 @@ internal class CaptureSession {
         onRawLog: (String) -> Unit,
         onIntent: (CapturedIntent) -> Unit,
     ): Unit = coroutineScope {
+        val parser = CaptureLogParser(packageName)
         val process = startRootProcess(logcatCommand())
         val lines = Channel<String>(capacity = 64)
         try {
@@ -97,14 +94,14 @@ internal class CaptureSession {
                 try {
                     process.inputStream.bufferedReader().useLines { output ->
                         for (line in output) {
-                            if (line.contains(packageName)) lines.send(line)
+                            if (parser.matchesPackage(line)) lines.send(line)
                         }
                     }
                 } finally {
                     lines.close()
                 }
             }
-            collectIntents(lines, packageName, onRawLog, onIntent)
+            collectIntents(lines, parser, onRawLog, onIntent)
             val exitCode = process.awaitExit(PROCESS_EXIT_TIMEOUT_MS)
             if (exitCode != 0) throw IOException("Logcat exited unexpectedly (status ${exitCode ?: "unknown"})")
         } finally {
@@ -135,7 +132,7 @@ private fun logcatCommand(): String {
     // so stopping the su client also stops the privileged child.
     return """
         exec 3<&0
-        logcat -v time -T '$since' '*:V' &
+        logcat -b main -b system -b crash -b events -v time -T '$since' '*:V' &
         logcat_pid=$!
         (IFS= read -r stop <&3; kill "${'$'}logcat_pid" 2>/dev/null) &
         watcher_pid=$!
@@ -163,11 +160,10 @@ private suspend fun Process.awaitExit(timeoutMillis: Long): Int? = withTimeoutOr
 @OptIn(ExperimentalCoroutinesApi::class)
 private suspend fun collectIntents(
     lines: Channel<String>,
-    packageName: String,
+    parser: CaptureLogParser,
     onRawLog: (String) -> Unit,
     onIntent: (CapturedIntent) -> Unit,
 ) {
-    val packageComponent = Regex(Regex.escape(packageName) + """/([^\s]+)""")
     var best: CapturedIntent? = null
     var deadlineMillis = 0L
     while (true) {
@@ -190,8 +186,9 @@ private suspend fun collectIntents(
 
         val line = result.getOrThrow()
         withContext(Dispatchers.Main.immediate) { onRawLog(line) }
-        val intent = parseLogLine(line, packageComponent) ?: continue
-        if (pending == null) {
+        val intent = parser.parse(line) ?: continue
+        if (pending == null || !pending.isSameOperation(intent)) {
+            if (pending != null) withContext(Dispatchers.Main.immediate) { onIntent(pending) }
             deadlineMillis = System.nanoTime() / 1_000_000L + GROUP_WINDOW_MS
             best = intent
         } else if (intent.score > pending.score) {
@@ -200,54 +197,114 @@ private suspend fun collectIntents(
     }
 }
 
+internal fun CapturedIntent.isSameOperation(other: CapturedIntent): Boolean =
+    method == other.method &&
+        component.normalizedComponent() == other.component.normalizedComponent() &&
+        action == other.action && data == other.data &&
+        (component.isNotEmpty() || action.isNotEmpty())
+
+private fun String.normalizedComponent(): String {
+    val packageName = substringBefore('/')
+    val className = substringAfter('/', "")
+    return if (className.startsWith('.')) "$packageName/$packageName$className" else this
+}
+
 private val actionPattern = Regex("""act=([^\s}]+)""")
 private val componentPattern = Regex("""cmp=([^\s}]+)""")
 private val dataPattern = Regex("""dat=([^\s}]+)""")
 private val componentInfoPattern = Regex("""ComponentInfo\{([^}]+)\}""")
 private val broadcastActionPattern = Regex("""Intent \{ ([^\s]+)""")
 private val bundlePattern = Regex("""Bundle\[.*?\]""")
+private val eventLogPattern = Regex(
+    """\b[VDIWEF]/(wm_create_activity|wm_new_intent|am_proc_start)\(\s*\d+\):\s*\[(.*)]$"""
+)
+
+internal class CaptureLogParser(private val packageName: String) {
+    private val escapedPackage = Regex.escape(packageName)
+    private val packageToken = Regex("""(?<![\w.])$escapedPackage(?![\w.])""")
+    private val packageComponent = Regex("""(?<![\w.])($escapedPackage/[^\s},]+)""")
+    private val actionPrefix = "$packageName."
+
+    fun matchesPackage(line: String): Boolean {
+        if (!line.contains(packageName)) return false
+        return packageToken.containsMatchIn(line) ||
+            (packageName != "android" && actionPattern.extract(line).startsWith(actionPrefix))
+    }
+
+    fun parse(line: String): CapturedIntent? {
+        val event = eventLogPattern.find(line) ?: return parseLogLine(line, packageComponent)
+        val (tag, payload) = event.destructured
+        val method: String
+        val component: String
+        var action = ""
+        var data = ""
+        if (tag == "am_proc_start") {
+            val fields = payload.split(',', limit = 6)
+            if (fields.size != 6) return null
+            method = when (fields[4].trim()) {
+                "service" -> "START_SERVICE"
+                "bound-service" -> "BIND_SERVICE"
+                "broadcast" -> "BROADCAST"
+                else -> return null
+            }
+            component = fields[5].trim().removeSurrounding("{", "}")
+        } else {
+            val fields = payload.split(',', limit = 7)
+            if (fields.size != 7 || ',' !in fields[6]) return null
+            method = "START_ACTIVITY"
+            component = fields[3].trim()
+            action = fields[4].trim().takeUnless { it == "NULL" }.orEmpty()
+            // The URI can contain commas. The flags are always the last field.
+            data = fields[6].substringBeforeLast(',').trim().takeUnless { it == "NULL" }.orEmpty()
+        }
+        // A process name or shared system UID does not uniquely identify the target package.
+        if (!component.startsWith("$packageName/")) return null
+
+        return CapturedIntent(
+            timestamp = System.currentTimeMillis(),
+            method = method,
+            action = action,
+            component = component,
+            data = data,
+            extras = "",
+            rawLog = line,
+            score = calculateScore(action, "", method) - 1, // Prefer the text log when it describes the same operation.
+        )
+    }
+}
 
 private fun parseLogLine(line: String, packageComponent: Regex): CapturedIntent? {
     val method: String
-    val action: String
     val component: String
-    val data: String
+    var action = actionPattern.extract(line)
+    val data = dataPattern.extract(line)
     when {
         line.contains("START u") && line.contains("{") -> {
             method = "START_ACTIVITY"
-            action = actionPattern.extract(line)
             component = componentPattern.extract(line)
-            data = dataPattern.extract(line)
         }
         line.contains("START_SERVICE") || line.contains("startService") || line.contains("Starting service") -> {
             method = "START_SERVICE"
-            action = ""
             component = componentPattern.extract(line)
                 .ifEmpty { componentInfoPattern.extract(line) }
                 .ifEmpty { packageComponent.extract(line) }
             if (component.isEmpty()) return null
-            data = ""
         }
         line.contains("Broadcast:") || line.contains("sendBroadcast") || line.contains("BroadcastQueue") -> {
             method = "BROADCAST"
-            action = actionPattern.extract(line).ifEmpty { broadcastActionPattern.extract(line) }
-            if (action.isEmpty()) return null
-            component = ""
-            data = ""
+            action = action.ifEmpty { broadcastActionPattern.extract(line).takeUnless { '=' in it }.orEmpty() }
+            component = componentPattern.extract(line)
+            if (action.isEmpty() && component.isEmpty()) return null
         }
         line.contains("bindService") || line.contains("Bind Service") -> {
             method = "BIND_SERVICE"
-            action = ""
             component = componentPattern.extract(line).ifEmpty { packageComponent.extract(line) }
             if (component.isEmpty()) return null
-            data = ""
         }
         line.contains("Intent {") && (line.contains("act=") || line.contains("cmp=")) -> {
             method = "INTENT"
-            action = actionPattern.extract(line)
             component = componentPattern.extract(line)
             if (action.isEmpty() && component.isEmpty()) return null
-            data = ""
         }
         else -> return null
     }

@@ -3,12 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- Miuix skips the backdrop shader on platforms below Android 13. -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
+    <!-- The capture target can be any installed package, including system services without a launcher entry. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_intent_catcher"
