@@ -303,6 +303,7 @@ class AiKeyActionPickerActivity : ComponentActivity() {
                                     "dnd" -> stringResource(R.string.mode_dnd_desc)
                                     "bedtime" -> stringResource(R.string.mode_bedtime_desc)
                                     "driving" -> stringResource(R.string.mode_driving_desc)
+                                    DefaultModes.CINEMA_ID -> stringResource(R.string.mode_cinema_desc)
                                     else -> mode.description
                                 }
                                 val subtitle = when {

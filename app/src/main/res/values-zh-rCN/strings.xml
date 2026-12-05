@@ -28,6 +28,8 @@
     <string name="mode_bedtime_desc">23:00 - 07:00</string>
     <string name="mode_driving">驾驶</string>
     <string name="mode_driving_desc">利用设备运动状态和蓝牙连接自动开启</string>
+    <string name="mode_cinema">影院模式</string>
+    <string name="mode_cinema_desc">观影时静音并减少屏幕亮起。</string>
 
     <!-- Detail Screen -->
     <string name="use_mode">使用%1$s</string>

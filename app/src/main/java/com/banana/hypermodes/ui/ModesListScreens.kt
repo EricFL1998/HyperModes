@@ -516,12 +516,7 @@ fun ModesListScreenContent(
                     Text(
                         text = stringResource(
                             R.string.delete_mode_confirm,
-                            when (mode.id) {
-                                "dnd" -> stringResource(R.string.mode_dnd)
-                                "bedtime" -> stringResource(R.string.mode_bedtime)
-                                "driving" -> stringResource(R.string.mode_driving)
-                                else -> mode.name
-                            }
+                            localizedModeName(mode)
                         ),
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,

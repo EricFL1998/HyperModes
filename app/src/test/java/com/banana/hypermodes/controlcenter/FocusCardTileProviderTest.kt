@@ -2,6 +2,7 @@ package com.banana.hypermodes.controlcenter
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Resources
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import com.banana.hypermodes.data.ModeConfigWriteResult
@@ -31,8 +32,8 @@ class FocusCardTileProviderTest {
         val state = tile.getState()
 
         assertEquals("hypermodes_focus", state.spec)
-        assertEquals("Modes", state.label)
-        assertEquals("Focus", state.secondaryLabel)
+        assertEquals("Focus", state.label)
+        assertNull(state.secondaryLabel)
         assertEquals("Modes, Focus", state.dualLabelContentDescription)
         assertEquals(2, state.state)
         assertTrue(state.value)
@@ -51,11 +52,42 @@ class FocusCardTileProviderTest {
 
         val state = tile.getState()
 
-        assertEquals("Modes", state.label)
-        assertEquals("Work", state.secondaryLabel)
+        assertEquals("Work", state.label)
+        assertNull(state.secondaryLabel)
         assertEquals(1, state.state)
         assertFalse(state.value)
         assertTrue(tile.isAvailable())
+    }
+
+    @Test
+    fun `new callback gets the remembered mode before listening starts`() {
+        val tile = fixture(configJson(activeModeId = null, lastModeId = "work")).createTile()
+        val callback = RecordingCallback()
+
+        tile.addCallback(callback)
+
+        assertEquals("Work", callback.states.single().label)
+        assertNotNull(callback.states.single().icon)
+        assertEquals("Work", tile.getTileLabel())
+    }
+
+    @Test
+    fun `remembered mode uses its configured icon resource`() {
+        val workIcon = ColorDrawable()
+        val resources = object : Resources(null, null, null) {
+            override fun getIdentifier(name: String, defType: String?, defPackage: String?): Int =
+                if (name == "ic_stat_work") 1 else 0
+
+            override fun getDrawable(id: Int, theme: Theme?): Drawable? = if (id == 1) workIcon else null
+        }
+        val context = object : TestContext() {
+            override fun getResources(): Resources = resources
+            override fun getPackageName(): String = "com.banana.hypermodes"
+        }
+        val config = FullConfig(lastModeId = "work", modes = listOf(mode("work", "Work").copy(statusIcon = "ic_stat_work")))
+        val tile = fixture(ConfigParser.serializeConfig(config), moduleContext = context).createTile()
+
+        assertSame(workIcon, (tile.getState().icon as FakeDrawableIcon).drawable)
     }
 
     @Test
@@ -78,11 +110,11 @@ class FocusCardTileProviderTest {
         val callback = RecordingCallback()
         tile.addCallback(callback)
 
+        callback.states.clear()
         tile.refreshState()
 
         assertEquals(1, callback.states.size)
-        assertEquals("Modes", callback.states.single().label)
-        assertEquals("Work", callback.states.single().secondaryLabel)
+        assertEquals("Work", callback.states.single().label)
     }
 
     @Test
@@ -124,11 +156,11 @@ class FocusCardTileProviderTest {
         // Clear the initial refresh from setListening
         callback.states.clear()
 
+        fixture.store.json = configJson(activeModeId = null, lastModeId = "focus")
         fixture.store.fireChange()
 
         assertEquals(1, callback.states.size)
-        assertEquals("Modes", callback.states.single().label)
-        assertEquals("Work", callback.states.single().secondaryLabel)
+        assertEquals("Focus", callback.states.single().label)
     }
 
     @Test
@@ -189,6 +221,7 @@ class FocusCardTileProviderTest {
         val callback = RecordingCallback()
         tile.addCallback(callback)
 
+        queuedUiTasks.removeAt(0).invoke()
         tile.longClick()
 
         assertEquals(emptyList<Boolean>(), callback.detailEvents)
@@ -252,7 +285,7 @@ class FocusCardTileProviderTest {
         refresh()
         dismiss()
 
-        assertEquals(listOf("detail:true", "state:Modes", "detail:false"), callback.events)
+        assertEquals(listOf("state:Work", "detail:true", "state:Work", "detail:false"), callback.events)
         assertEquals(1, callback.identityHashes.distinct().size)
     }
 
@@ -377,7 +410,7 @@ class FocusCardTileProviderTest {
         assertFalse(tile.isListening())
         assertEquals(1, fixture.store.closeCalls)
         // After destroy, refreshState should not notify callbacks
-        assertEquals(1, callback.states.size) // Only the initial state from setListening
+        assertEquals(2, callback.states.size)
     }
 
     @Test

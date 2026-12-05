@@ -27,6 +27,8 @@
     <string name="mode_bedtime">Bedtime</string>
     <string name="mode_bedtime_desc">23:00 - 07:00</string>
     <string name="mode_driving">Driving</string>
+    <string name="mode_cinema">Cinema</string>
+    <string name="mode_cinema_desc">Silence interruptions and keep the screen from waking during a movie.</string>
     <string name="mode_driving_desc">Using device’s motion and Bluetooth connection</string>
 
     <!-- Detail Screen -->

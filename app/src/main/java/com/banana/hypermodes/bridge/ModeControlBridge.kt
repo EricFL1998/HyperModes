@@ -7,6 +7,7 @@ import com.banana.hypermodes.data.ModeConfigSettings
 import com.banana.hypermodes.data.toModeConfig
 import com.banana.hypermodes.systemserver.config.ConfigParser
 import com.banana.hypermodes.systemserver.config.FullConfig
+import com.banana.hypermodes.systemserver.config.ModeType
 
 /** Updates the config observed by RoutineCoreEngine in system_server. */
 object ModeControlBridge {
@@ -15,7 +16,7 @@ object ModeControlBridge {
     fun activateMode(context: Context, modeId: String): Boolean = update {
         ModeConfigSettings.update(context) { raw ->
             val config = raw?.let(ConfigParser::parseConfig)
-                ?: FullConfig(modes = DefaultModes.get().map { it.toModeConfig() })
+                ?: FullConfig(modes = DefaultModes.get().map { it.toModeConfig() }, cinemaModeInitialized = true)
             when {
                 config.modes.none { it.id == modeId } -> null
                 config.activeModeId == modeId -> raw
@@ -27,6 +28,22 @@ object ModeControlBridge {
     fun deactivateMode(context: Context, modeId: String): Boolean = update {
         ModeConfigSettings.read(context) == null || ModeConfigSettings.updateConfig(context) { config ->
             if (config.activeModeId == modeId) config.copy(activeModeId = null) else config
+        }
+    }
+
+    internal fun applyWatchMode(context: Context, modeId: String, active: Boolean, issuedAt: Long): Boolean = update {
+        ModeConfigSettings.updateConfig(context) { config ->
+            val now = System.currentTimeMillis()
+            when {
+                issuedAt <= 0L || issuedAt < now - 30_000L || issuedAt > now + 5_000L -> null
+                issuedAt <= (config.activeModeChangedAt ?: 0L) -> null
+                config.version != 1 || config.modes.none {
+                    it.id == modeId && (modeId != "bedtime" || it.type == ModeType.BEDTIME)
+                } -> null
+                active && config.activeModeId != modeId -> config.copy(activeModeId = modeId, lastModeId = modeId)
+                !active && config.activeModeId == modeId -> config.copy(activeModeId = null)
+                else -> config
+            }
         }
     }
 

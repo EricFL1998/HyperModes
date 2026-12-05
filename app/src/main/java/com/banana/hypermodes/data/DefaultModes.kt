@@ -1,7 +1,24 @@
 package com.banana.hypermodes.data
 
-/** Factory for the three built-in modes (勿扰 / 睡眠 / 驾驶). */
 object DefaultModes {
+    const val CINEMA_ID = "cinema"
+
+    fun cinema() = Mode(
+        id = CINEMA_ID,
+        name = "Cinema",
+        icon = "🎬",
+        statusIcon = "ic_stat_movie",
+        description = "",
+        settings = ModeSettings(
+            enableDnd = true,
+            dndLevel = DndLevel.NONE,
+            silentMode = true,
+            enableAod = false,
+            enableRaiseToWake = false,
+            enableWakeForNotifications = false
+        )
+    )
+
     fun get(): List<Mode> = listOf(
         Mode(
             id = "dnd",
@@ -45,6 +62,7 @@ object DefaultModes {
                 hideNotifications = true,
                 drivingAutoDetect = true
             )
-        )
+        ),
+        cinema()
     )
 }

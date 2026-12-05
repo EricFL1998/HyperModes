@@ -64,10 +64,9 @@ sealed class Screen {
     data class EditAutomation(val automationId: String) : Screen()
     }
 
-/** Official ordering: DND, Bedtime, Driving, then custom modes by name. */
 private fun sortModes(list: List<Mode>): List<Mode> = list.sortedWith(
     compareBy(
-        { when (it.id) { "dnd" -> 0; "bedtime" -> 1; "driving" -> 2; else -> 3 } },
+        { ModeStore.BUILT_IN_IDS.indexOf(it.id).takeIf { index -> index >= 0 } ?: ModeStore.BUILT_IN_IDS.size },
         { it.name }
     )
 )
@@ -223,9 +222,10 @@ fun HyperModesApp() {
 
 
     // The user's mode list (built-ins minus deleted ones + custom modes),
-    // persisted via ModeStore. Bedtime always sorts first.
+    // persisted via ModeStore.
     var modes by remember { mutableStateOf<List<Mode>>(emptyList()) }
     LaunchedEffect(Unit) {
+        ModeStore.initializeCinemaMode(context)
         // Card state mirrors the engine (activeModeId via ModeStore.load) —
         // never DeskClock status directly, which races the command round trip
         // and flaps the card until the backend catches up.

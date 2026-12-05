@@ -72,6 +72,41 @@ class ModeControlBridgeTest {
     }
 
     @Test
+    fun `watch commands start and stop an existing mode`() {
+        assertTrue(ModeStore.save(context, DefaultModes.get()))
+        assertTrue(ModeControlBridge.applyWatchMode(context, "bedtime", true, System.currentTimeMillis()))
+        assertEquals("bedtime", ModeStore.getCurrentActiveModeId(context))
+
+        val active = ConfigParser.parseConfig(Settings.Global.getString(context.contentResolver, ModeStore.CONFIG_KEY))
+        assertTrue(ModeControlBridge.applyWatchMode(context, "bedtime", false, active.activeModeChangedAt!! + 1))
+        assertEquals(null, ModeStore.getCurrentActiveModeId(context))
+    }
+
+    @Test
+    fun `watch commands reject old timestamps and unknown modes`() {
+        assertTrue(ModeStore.save(context, DefaultModes.get()))
+        assertTrue(ModeControlBridge.activateMode(context, "bedtime"))
+        val now = System.currentTimeMillis()
+
+        assertEquals(false, ModeControlBridge.applyWatchMode(context, "dnd", true, now - 31_000))
+        assertEquals(false, ModeControlBridge.applyWatchMode(context, "dnd", true, now + 6_000))
+        assertEquals(false, ModeControlBridge.applyWatchMode(context, "missing", true, now))
+        assertEquals("bedtime", ModeStore.getCurrentActiveModeId(context))
+    }
+
+    @Test
+    fun `watch command retries may not overwrite a newer phone activation`() {
+        assertTrue(ModeStore.save(context, DefaultModes.get()))
+        val issuedAt = System.currentTimeMillis()
+        provider.beforeNextCommit = {
+            assertTrue(ModeControlBridge.activateMode(context, "dnd"))
+        }
+
+        assertEquals(false, ModeControlBridge.applyWatchMode(context, "bedtime", true, issuedAt))
+        assertEquals("dnd", ModeStore.getCurrentActiveModeId(context))
+    }
+
+    @Test
     fun `deactivating a stale mode preserves a concurrent activation`() {
         assertTrue(ModeStore.save(context, DefaultModes.get()))
         assertTrue(ModeControlBridge.activateMode(context, "bedtime"))

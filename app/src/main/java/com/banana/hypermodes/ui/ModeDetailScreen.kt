@@ -523,6 +523,7 @@ internal fun ModeDetailScreen(
                             "dnd" -> stringResource(R.string.mode_dnd_hero_desc)
                             "bedtime" -> stringResource(R.string.bedtime_hero_desc)
                             "driving" -> stringResource(R.string.driving_intro_subtitle)
+                            "cinema" -> stringResource(R.string.mode_cinema_desc)
                             else -> editedMode.description.ifEmpty {
                                 stringResource(R.string.custom_mode_hero_desc)
                             }

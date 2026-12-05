@@ -84,6 +84,7 @@ fun CreateModeDialog(
                                     "dnd" -> stringResource(R.string.mode_dnd_desc)
                                     "bedtime" -> stringResource(R.string.mode_bedtime_desc)
                                     "driving" -> stringResource(R.string.mode_driving_desc)
+                                    "cinema" -> stringResource(R.string.mode_cinema_desc)
                                     else -> builtIn.description
                                 },
                                 style = MiuixTheme.textStyles.body2,

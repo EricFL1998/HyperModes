@@ -8,6 +8,10 @@
         android:name="${applicationId}.permission.CONTROL"
         android:protectionLevel="signature" />
     <uses-permission android:name="${applicationId}.permission.CONTROL" />
+    <permission
+        android:name="${applicationId}.permission.WATCH_MODE_CONTROL"
+        android:protectionLevel="signature|knownSigner"
+        android:knownCerts="b84531f8dc2246335329e64946d7ce996201fc02bce482b4ef3c32f0951d4b1c" />
 
     <!-- Update check against the GitHub releases API -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -125,6 +129,12 @@
             android:exported="true"
             android:directBootAware="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS" />
+
+        <provider
+            android:name=".bridge.WatchModeProvider"
+            android:authorities="${applicationId}.provider.watch-modes"
+            android:exported="true"
+            android:permission="${applicationId}.permission.WATCH_MODE_CONTROL" />
 
         <!-- Delivers custom automation broadcasts under the app UID. -->
         <provider

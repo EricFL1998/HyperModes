@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.drawable.Drawable
 import android.os.Looper
 import com.banana.hypermodes.R
+import com.banana.hypermodes.systemserver.config.ModeConfig
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -166,7 +167,13 @@ private class TileInvocationHandler(
     }
 
     private fun addCallback(callback: Any) {
-        if (callbacks.none { it === callback }) callbacks += callback
+        if (destroyed || callbacks.any { it === callback }) return
+        callbacks += callback
+        runOnUi {
+            if (!destroyed && callbacks.any { it === callback }) {
+                invokeCallback(callback, "onStateChanged", getState())
+            }
+        }
     }
 
     private fun removeCallback(callback: Any) {
@@ -261,14 +268,14 @@ private class TileInvocationHandler(
         val snapshot = repository.loadOrInitialize()
         val mode = snapshot.displayedMode
         val active = snapshot.isActive && mode != null
-        val modeLabel = mode?.let { displayNameResolver?.resolve(it) ?: it.name } ?: fallbackLabel()
         val label = controlCenterTileLabel()
+        val modeLabel = mode?.let(::modeLabel) ?: label
+        val description = if (mode == null) label else "$label, $modeLabel"
         setObjectFieldIfPresent(state, "spec", tileSpec)
-        setObjectFieldIfPresent(state, "label", label)
-        setObjectFieldIfPresent(state, "secondaryLabel", modeLabel)
-        setObjectFieldIfPresent(state, "dualLabelContentDescription", dualLabelContentDescription(label, modeLabel))
-        setObjectFieldIfPresent(state, "contentDescription", contentDescription(label, modeLabel, active, mode != null))
-        setObjectFieldIfPresent(state, "icon", createIcon(mode?.icon))
+        setObjectFieldIfPresent(state, "label", modeLabel)
+        setObjectFieldIfPresent(state, "dualLabelContentDescription", description)
+        setObjectFieldIfPresent(state, "contentDescription", contentDescription(description, active, mode != null))
+        setObjectFieldIfPresent(state, "icon", createIcon(mode))
         setIntFieldIfPresent(
             state,
             "state",
@@ -284,9 +291,10 @@ private class TileInvocationHandler(
         setBooleanFieldIfPresent(state, "handlesSecondaryClick", false)
     }
 
-    private fun tileLabel(): CharSequence {
-        return controlCenterTileLabel()
-    }
+    private fun tileLabel(): CharSequence =
+        repository.loadOrInitialize().displayedMode?.let(::modeLabel) ?: controlCenterTileLabel()
+
+    private fun modeLabel(mode: ModeConfig): String = displayNameResolver?.resolve(mode) ?: mode.name
 
     private fun stringFromContext(id: Int, fallback: String): String {
         return try {
@@ -300,39 +308,18 @@ private class TileInvocationHandler(
         }
     }
 
-    private fun fallbackLabel(): CharSequence = appLabel(pluginContext) ?: appLabel(moduleContext) ?: "HyperModes"
-
     private fun controlCenterTileLabel(): CharSequence =
         stringFromContext(R.string.modes, "Modes")
 
-    private fun appLabel(context: Context): CharSequence? {
-        return try {
-            context.getString(R.string.app_name)
-        } catch (_: Throwable) {
-            null
+    private fun contentDescription(label: CharSequence, active: Boolean, available: Boolean): CharSequence =
+        when {
+            !available -> label
+            active -> "$label on"
+            else -> "$label off"
         }
-    }
 
-    private fun dualLabelContentDescription(label: CharSequence, modeLabel: CharSequence): CharSequence {
-        return "$label, $modeLabel"
-    }
-
-    private fun contentDescription(
-        label: CharSequence,
-        modeLabel: CharSequence,
-        active: Boolean,
-        available: Boolean
-    ): CharSequence {
-        val base = if (available) "$label, $modeLabel" else label
-        return when {
-            !available -> base
-            active -> "$base on"
-            else -> "$base off"
-        }
-    }
-
-    private fun createIcon(modeIcon: String?): Any? {
-        val drawable = iconResolver.resolve(modeIcon)
+    private fun createIcon(mode: ModeConfig?): Any? {
+        val drawable = mode?.let(iconResolver::resolve) ?: iconResolver.resolve(icon = null)
         return try {
             val constructor = classes.drawableIconClass.getDeclaredConstructor(Drawable::class.java)
             constructor.isAccessible = true

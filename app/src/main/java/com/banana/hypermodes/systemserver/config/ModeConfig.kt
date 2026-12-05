@@ -246,5 +246,6 @@ data class FullConfig(
     val version: Int = 1,
     val revision: Long = 0,
     /** Epoch milliseconds of the last committed active-mode change, if known. */
-    val activeModeChangedAt: Long? = null
+    val activeModeChangedAt: Long? = null,
+    val cinemaModeInitialized: Boolean = false
 )

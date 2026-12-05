@@ -11,7 +11,23 @@ import com.banana.hypermodes.systemserver.config.FullConfig
 object ModeStore {
     const val CONFIG_KEY = ModeConfigSettings.KEY
 
-    val BUILT_IN_IDS = listOf("dnd", "bedtime", "driving")
+    val BUILT_IN_IDS = listOf("dnd", "bedtime", "driving", DefaultModes.CINEMA_ID)
+
+    internal fun initializeCinemaMode(context: Context): Boolean = try {
+        val existing = ModeConfigSettings.read(context)?.let(ConfigParser::parseConfig)
+        if (existing == null || existing.cinemaModeInitialized) true
+        else ModeConfigSettings.updateConfig(context) { config ->
+            if (config.cinemaModeInitialized) config
+            else {
+                val modes = if (config.modes.any { it.id == DefaultModes.CINEMA_ID }) config.modes
+                    else config.modes + DefaultModes.cinema().toModeConfig()
+                config.copy(modes = modes, cinemaModeInitialized = true)
+            }
+        }
+    } catch (e: Exception) {
+        android.util.Log.w("ModeStore", "Unable to initialize Cinema mode", e)
+        false
+    }
 
     /**
      * Load the persisted mode list from Settings.Global, or the defaults on first run.
@@ -47,8 +63,9 @@ object ModeStore {
                     existing.modes.any { it.id == activeId } && modeConfigs.none { it.id == activeId }
                 val updated = existing?.copy(
                     modes = modeConfigs,
-                    activeModeId = activeId.takeUnless { removesActiveMode }
-                ) ?: FullConfig(modes = modeConfigs)
+                    activeModeId = activeId.takeUnless { removesActiveMode },
+                    cinemaModeInitialized = true
+                ) ?: FullConfig(modes = modeConfigs, cinemaModeInitialized = true)
                 ConfigParser.serializeConfig(updated)
             }
         } catch (e: Exception) {

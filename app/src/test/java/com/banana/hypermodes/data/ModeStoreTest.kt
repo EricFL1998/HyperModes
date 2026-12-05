@@ -36,6 +36,46 @@ class ModeStoreTest {
     private fun storedConfig() = Settings.Global.getString(context.contentResolver, "pixel_routines_full_config")
 
     @Test
+    fun `cinema is a built in mode with a manual start and an inactive default`() {
+        val cinema = DefaultModes.get().single { it.id == "cinema" }
+        assertTrue("cinema" in ModeStore.BUILT_IN_IDS)
+        assertFalse(cinema.enabled)
+        assertTrue(cinema.settings.enableDnd)
+        assertEquals(DndLevel.NONE, cinema.settings.dndLevel)
+        assertEquals(false, cinema.settings.enableAod)
+        assertEquals(false, cinema.settings.enableRaiseToWake)
+        assertEquals(false, cinema.settings.enableWakeForNotifications)
+        assertEquals(null, cinema.settings.schedule)
+        assertTrue(cinema.settings.triggerGroups.isEmpty())
+    }
+
+    @Test
+    fun `upgrading seeds cinema once and keeps the active mode`() {
+        val work = workMode().toModeConfig()
+        val old = FullConfig(activeModeId = work.id, lastModeId = work.id, modes = listOf(work))
+        Settings.Global.putString(context.contentResolver, ModeStore.CONFIG_KEY, ConfigParser.serializeConfig(old))
+
+        assertTrue(ModeStore.initializeCinemaMode(context))
+        val migrated = ConfigParser.parseConfig(storedConfig())
+        assertEquals(listOf("custom_work", "cinema"), migrated.modes.map { it.id })
+        assertEquals(work.id, migrated.activeModeId)
+        assertEquals(work.id, migrated.lastModeId)
+        assertEquals(work, migrated.modes.first())
+
+        assertTrue(ModeStore.save(context, listOf(workMode())))
+        assertTrue(ModeStore.initializeCinemaMode(context))
+        val remainingModes = ModeStore.load(context) { DefaultModes.get() }
+        assertEquals(listOf("custom_work"), remainingModes.map { it.id })
+
+        val cinema = DefaultModes.get().filter { builtIn -> remainingModes.none { it.id == builtIn.id } }
+            .single { it.id == "cinema" }
+        assertTrue(ModeStore.save(context, remainingModes + cinema))
+        val restored = ConfigParser.parseConfig(storedConfig())
+        assertEquals(listOf("custom_work", "cinema"), restored.modes.map { it.id })
+        assertEquals(work.id, restored.activeModeId)
+    }
+
+    @Test
     fun `save overwrites unparseable stored config instead of aborting`() {
         // A stored config that can no longer be parsed (e.g. written by an
         // incompatible future/old schema) must not silently discard saves.

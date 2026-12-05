@@ -42,6 +42,10 @@ internal class FocusModeDisplayNameResolver(
             "driving" to BuiltInModeNameMapping(
                 resourceEntryName = "mode_driving",
                 defaultNames = setOf("Driving", "驾驶", "驾驶模式")
+            ),
+            "cinema" to BuiltInModeNameMapping(
+                resourceEntryName = "mode_cinema",
+                defaultNames = setOf("Cinema", "影院模式")
             )
         )
     }
