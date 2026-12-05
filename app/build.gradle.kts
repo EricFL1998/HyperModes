@@ -18,8 +18,8 @@ android {
         // reject installation on OS3 (Android 16 and older) devices.
         minSdk = 37
         targetSdk = 37
-        versionCode = 23
-        versionName = "4.0.3"
+        versionCode = 24
+        versionName = "4.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -20,10 +20,7 @@ class FocusModeDetailAdapter(
 ) {
     private val iconResolver = FocusModeIconResolver(moduleContext)
     private val displayNameResolver = runCatching {
-        FocusModeDisplayNameResolver(
-            moduleContext.resources,
-            moduleContext.packageName
-        )
+        FocusModeDisplayNameResolver(moduleContext, pluginContext)
     }.getOrNull()
     private val resolvedModeIconProvider = modeIconProvider ?: iconResolver::resolve
     private val resolvedModeDisplayNameProvider = modeDisplayNameProvider

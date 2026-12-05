@@ -104,6 +104,32 @@ class FocusCardTileProviderTest {
     }
 
     @Test
+    fun `queued refresh cannot restore the generic title after a mode becomes available`() {
+        val queuedUiTasks = mutableListOf<() -> Unit>()
+        var onUiThread = true
+        val fixture = fixture(
+            json = ConfigParser.serializeConfig(FullConfig(modes = emptyList())),
+            postToUi = { queuedUiTasks += it },
+            isMainThread = { onUiThread }
+        )
+        val tile = fixture.createTile()
+        val callback = RecordingCallback()
+        tile.addCallback(callback)
+        tile.setListening(Any(), true)
+        assertEquals("Modes", callback.states.last().label)
+
+        onUiThread = false
+        tile.refreshState()
+        onUiThread = true
+        fixture.store.json = configJson(activeModeId = null, lastModeId = "work")
+        fixture.store.fireChange()
+        assertEquals("Work", callback.states.last().label)
+
+        queuedUiTasks.single().invoke()
+        assertEquals("Work", callback.states.last().label)
+    }
+
+    @Test
     fun `callback receives state after refresh`() {
         val fixture = fixture(configJson(activeModeId = null, lastModeId = "work"))
         val tile = fixture.createTile()
@@ -430,7 +456,7 @@ class FocusCardTileProviderTest {
         assertEquals(0.toShort(), tile.unknownShort())
         assertEquals(0f, tile.unknownFloat())
         assertEquals(0.0, tile.unknownDouble(), 0.0)
-        assertEquals(' ', tile.unknownChar())
+        assertEquals('\u0000', tile.unknownChar())
     }
 
     @Test

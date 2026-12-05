@@ -67,15 +67,11 @@ private class TileInvocationHandler(
     private var destroyed = false
     private var tileSpec = TILE_SPEC
     private var currentUserId = 0
-    private var currentState: Any? = null
     private var detailAdapter: Any? = null
     private var detailSession: FocusModeDetailSession? = null
     private val iconResolver = FocusModeIconResolver(moduleContext)
     private val displayNameResolver = runCatching {
-        FocusModeDisplayNameResolver(
-            moduleContext.resources,
-            moduleContext.packageName
-        )
+        FocusModeDisplayNameResolver(moduleContext, pluginContext)
     }.getOrNull()
 
     override fun invoke(proxy: Any, method: Method, args: Array<out Any?>?): Any? {
@@ -243,22 +239,14 @@ private class TileInvocationHandler(
 
     private fun refreshState() {
         if (destroyed) return
-        val state = buildState()
-        currentState = state
-        val targets = callbacks.toList()
         runOnUi {
             if (destroyed) return@runOnUi
-            targets.forEach { callback -> invokeCallback(callback, "onStateChanged", state) }
+            val state = getState()
+            callbacks.toList().forEach { callback -> invokeCallback(callback, "onStateChanged", state) }
         }
     }
 
     private fun getState(): Any {
-        val state = buildState()
-        currentState = state
-        return state
-    }
-
-    private fun buildState(): Any {
         val state = classes.booleanStateClass.getDeclaredConstructor().newInstance()
         populateState(state)
         return state
@@ -459,7 +447,7 @@ private class TileInvocationHandler(
         Long::class.javaPrimitiveType -> 0L
         Float::class.javaPrimitiveType -> 0f
         Double::class.javaPrimitiveType -> 0.0
-        Char::class.javaPrimitiveType -> ' '
+        Char::class.javaPrimitiveType -> '\u0000'
         else -> null
     }
 }

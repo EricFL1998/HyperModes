@@ -51,7 +51,6 @@ object ModeDisplayStateReader {
                 Protocol.MODULE_PACKAGE,
                 Context.CONTEXT_IGNORE_SECURITY
             )
-            FocusModeDisplayNameResolver(moduleContext.resources, Protocol.MODULE_PACKAGE)
-                .resolve(mode)
+            FocusModeDisplayNameResolver(moduleContext, context).resolve(mode)
         }.getOrDefault(mode.name)
 }
