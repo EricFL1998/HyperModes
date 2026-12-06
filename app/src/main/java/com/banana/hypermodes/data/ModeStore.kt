@@ -15,18 +15,25 @@ object ModeStore {
 
     internal fun initializeCinemaMode(context: Context): Boolean = try {
         val existing = ModeConfigSettings.read(context)?.let(ConfigParser::parseConfig)
-        if (existing == null || existing.cinemaModeInitialized) true
-        else ModeConfigSettings.updateConfig(context) { config ->
-            if (config.cinemaModeInitialized) config
-            else {
-                val modes = if (config.modes.any { it.id == DefaultModes.CINEMA_ID }) config.modes
-                    else config.modes + DefaultModes.cinema().toModeConfig()
-                config.copy(modes = modes, cinemaModeInitialized = true)
+        if (existing == null) true
+        else {
+            val migratedPreview = migrateOrSeedCinema(existing)
+            if (migratedPreview == existing) true
+            else ModeConfigSettings.updateConfig(context) { config ->
+                migrateOrSeedCinema(config)
             }
         }
     } catch (e: Exception) {
         android.util.Log.w("ModeStore", "Unable to initialize Cinema mode", e)
         false
+    }
+
+    internal fun migrateOrSeedCinema(config: FullConfig): FullConfig {
+        val normalized = ConfigParser.ensureFixedCinemaId(config, seedIfUninitialized = true)
+        if (normalized.cinemaModeInitialized) return normalized
+        val modes = if (normalized.modes.any { it.id == DefaultModes.CINEMA_ID }) normalized.modes
+            else normalized.modes + DefaultModes.cinema().toModeConfig()
+        return normalized.copy(modes = modes, cinemaModeInitialized = true)
     }
 
     /**
@@ -61,11 +68,13 @@ object ModeStore {
                 val activeId = existing?.activeModeId
                 val removesActiveMode = existing != null && activeId != null &&
                     existing.modes.any { it.id == activeId } && modeConfigs.none { it.id == activeId }
-                val updated = existing?.copy(
-                    modes = modeConfigs,
-                    activeModeId = activeId.takeUnless { removesActiveMode },
-                    cinemaModeInitialized = true
-                ) ?: FullConfig(modes = modeConfigs, cinemaModeInitialized = true)
+                val updated = ConfigParser.ensureFixedCinemaId(
+                    existing?.copy(
+                        modes = modeConfigs,
+                        activeModeId = activeId.takeUnless { removesActiveMode },
+                        cinemaModeInitialized = true
+                    ) ?: FullConfig(modes = modeConfigs, cinemaModeInitialized = true)
+                )
                 ConfigParser.serializeConfig(updated)
             }
         } catch (e: Exception) {

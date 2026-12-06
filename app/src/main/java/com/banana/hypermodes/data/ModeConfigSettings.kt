@@ -15,6 +15,7 @@ enum class ModeConfigWriteResult { WRITTEN, CONFLICT, FAILED }
 internal object ModeConfigSettings {
     const val KEY = "pixel_routines_full_config"
     const val METHOD = "${Protocol.MODULE_PACKAGE}.COMPARE_AND_SET_MODE_CONFIG"
+    const val WATCH_SET_MODE_METHOD = "${Protocol.MODULE_PACKAGE}.WATCH_SET_MODE"
     private const val EXPECTED = "expected"
     private const val REPLACEMENT = "replacement"
     private const val RESULT = "result"
@@ -102,6 +103,36 @@ internal object ModeConfigSettings {
             Settings.Global.putString(context.contentResolver, KEY, updated) && read(context) == updated
         )
         return result(if (committed) ModeConfigWriteResult.WRITTEN else ModeConfigWriteResult.FAILED)
+    }
+
+    /** Runs on the SettingsProvider side while holding its mutation lock. */
+    fun handleWatchSetMode(context: Context, modeId: String?, extras: Bundle?): Bundle? {
+        if (modeId.isNullOrBlank() || extras == null || !extras.containsKey("active")) return null
+        val active = extras.getBoolean("active")
+        val issuedAt = extras.getLong("issued_at")
+        val current = read(context) ?: return Bundle().apply { putBoolean("applied", false) }
+        val parsed = try {
+            ConfigParser.parseConfig(current)
+        } catch (_: Exception) {
+            return Bundle().apply { putBoolean("applied", false) }
+        }
+        val now = System.currentTimeMillis()
+        val updatedConfig = com.banana.hypermodes.bridge.ModeControlBridge.applyWatchModeConfig(
+            parsed, modeId, active, issuedAt, now
+        ) ?: return Bundle().apply { putBoolean("applied", false) }
+        if (updatedConfig == parsed) {
+            return Bundle().apply { putBoolean("applied", true) }
+        }
+        val replacement = ConfigParser.serializeConfig(updatedConfig)
+        val committed = try {
+            val prepared = ConfigParser.prepareCommit(current, replacement, now)
+            current == prepared || (
+                Settings.Global.putString(context.contentResolver, KEY, prepared) && read(context) == prepared
+            )
+        } catch (_: Exception) {
+            false
+        }
+        return Bundle().apply { putBoolean("applied", committed) }
     }
 
     private fun result(result: ModeConfigWriteResult): Bundle =

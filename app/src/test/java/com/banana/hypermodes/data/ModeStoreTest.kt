@@ -168,4 +168,46 @@ class ModeStoreTest {
         assertEquals(null, stored.activeModeId)
         assertEquals("custom_work", stored.lastModeId)
     }
+
+    @Test
+    fun `migrates existing custom cinema mode with random uuid to fixed cinema id`() {
+        val legacyCinema = Mode(
+            id = "custom_uuid_cinema_123",
+            name = "影院模式",
+            icon = "🎬",
+            description = "custom cinema",
+            settings = ModeSettings(enableDnd = true, dndLevel = DndLevel.NONE)
+        ).toModeConfig()
+        val existing = FullConfig(
+            activeModeId = legacyCinema.id,
+            lastModeId = legacyCinema.id,
+            modes = listOf(workMode().toModeConfig(), legacyCinema),
+            dismissedModes = mapOf(legacyCinema.id to 99L),
+            cinemaModeInitialized = true
+        )
+        Settings.Global.putString(context.contentResolver, ModeStore.CONFIG_KEY, ConfigParser.serializeConfig(existing))
+
+        assertTrue(ModeStore.initializeCinemaMode(context))
+
+        val migrated = ConfigParser.parseConfig(storedConfig())
+        assertEquals(listOf("custom_work", "cinema"), migrated.modes.map { it.id })
+        assertEquals("cinema", migrated.activeModeId)
+        assertEquals("cinema", migrated.lastModeId)
+        assertEquals(99L, migrated.dismissedModes["cinema"])
+    }
+
+    @Test
+    fun `saving a newly created mode named cinema assigns fixed cinema id`() {
+        val manualCinema = Mode(
+            id = "random-uuid-456",
+            name = "影院模式",
+            icon = "🎬",
+            description = "",
+            settings = ModeSettings()
+        )
+        assertTrue(ModeStore.save(context, listOf(workMode(), manualCinema)))
+
+        val stored = ConfigParser.parseConfig(storedConfig())
+        assertEquals(listOf("custom_work", "cinema"), stored.modes.map { it.id })
+    }
 }

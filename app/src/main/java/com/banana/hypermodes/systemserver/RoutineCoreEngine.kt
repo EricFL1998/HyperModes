@@ -238,7 +238,19 @@ class RoutineCoreEngine private constructor() {
                 return
             }
 
-            val config = ConfigParser.parseConfig(json)
+            val parsedConfig = ConfigParser.parseConfig(json)
+            val migratedConfig = com.banana.hypermodes.data.ModeStore.migrateOrSeedCinema(parsedConfig)
+            val config = if (migratedConfig != parsedConfig) {
+                val migratedJson = ConfigParser.serializeConfig(migratedConfig)
+                val committed = ModeConfigSettings.compareAndSet(context, json, migratedJson)
+                if (committed == com.banana.hypermodes.data.ModeConfigWriteResult.WRITTEN) {
+                    log("Migrated cinema mode to fixed id 'cinema' in system_server")
+                    return
+                }
+                parsedConfig
+            } else {
+                parsedConfig
+            }
             allModes = config.modes
             log("Config loaded: ${allModes.size} modes")
 

@@ -10,7 +10,7 @@ private val defaultModeNames = mapOf(
     "dnd" to setOf("Do Not Disturb", "勿扰", "勿扰模式"),
     "bedtime" to setOf("Bedtime", "睡眠", "睡眠模式"),
     "driving" to setOf("Driving", "驾驶", "驾驶模式"),
-    DefaultModes.CINEMA_ID to setOf("Cinema", "影院模式")
+    DefaultModes.CINEMA_ID to setOf("Cinema", "Cinema Mode", "Theater", "Theater Mode", "影院", "影院模式", "电影院", "剧场", "剧场模式")
 )
 
 @Composable

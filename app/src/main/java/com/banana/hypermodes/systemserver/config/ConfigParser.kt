@@ -107,9 +107,52 @@ object ConfigParser {
         HyperLog.i(TAG, "Migrated ${groups.size} legacy complexTriggers to triggerGroups")
     }
 
+    private val CINEMA_DEFAULT_NAMES = setOf(
+        "影院", "影院模式", "电影院", "剧场", "剧场模式",
+        "cinema", "cinema mode", "theater", "theater mode", "theatre", "theatre mode"
+    )
+
+    internal fun isCinemaModeName(name: String): Boolean =
+        name.trim().lowercase() in CINEMA_DEFAULT_NAMES
+
+    /**
+     * Ensures any existing Cinema/Theater mode uses the fixed built-in ID "cinema",
+     * matching "bedtime" so watch mode mirroring always maps it to Samsung Theater (105).
+     */
+    internal fun ensureFixedCinemaId(config: FullConfig, seedIfUninitialized: Boolean = false): FullConfig {
+        if (config.modes.any { it.id == "cinema" }) {
+            return if (seedIfUninitialized && !config.cinemaModeInitialized) {
+                config.copy(cinemaModeInitialized = true)
+            } else {
+                config
+            }
+        }
+        val legacyIndex = config.modes.indexOfFirst {
+            it.id != "dnd" && it.id != "bedtime" && it.id != "driving" && isCinemaModeName(it.name)
+        }
+        if (legacyIndex >= 0) {
+            val legacy = config.modes[legacyIndex]
+            val oldId = legacy.id
+            val migratedModes = config.modes.toMutableList().apply {
+                this[legacyIndex] = legacy.copy(id = "cinema", statusIcon = legacy.statusIcon ?: "ic_stat_movie")
+            }
+            val migratedDismissed = config.dismissedModes.entries.associate { (k, v) ->
+                (if (k == oldId) "cinema" else k) to v
+            }
+            return config.copy(
+                modes = migratedModes,
+                activeModeId = if (config.activeModeId == oldId) "cinema" else config.activeModeId,
+                lastModeId = if (config.lastModeId == oldId) "cinema" else config.lastModeId,
+                dismissedModes = migratedDismissed,
+                cinemaModeInitialized = true
+            )
+        }
+        return config
+    }
+
     /**
      * Normalize built-in mode names to their canonical English defaults.
-     * Legacy configs may have stored localized names (勿扰模式, 睡眠模式, 驾驶模式)
+     * Legacy configs may have stored localized names (勿扰模式, 睡眠模式, 驾驶模式, 影院模式)
      * or old English names. Standardize to clean defaults so display resolution
      * works correctly and configs are cleaner.
      */
@@ -121,6 +164,7 @@ object ConfigParser {
             "dnd" -> if (currentName in setOf("勿扰", "勿扰模式", "Do Not Disturb")) "Do Not Disturb" else null
             "bedtime" -> if (currentName in setOf("睡眠", "睡眠模式", "Bedtime")) "Bedtime" else null
             "driving" -> if (currentName in setOf("驾驶", "驾驶模式", "Driving")) "Driving" else null
+            "cinema" -> if (isCinemaModeName(currentName)) "Cinema" else null
             else -> null
         }
 

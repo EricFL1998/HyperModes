@@ -118,4 +118,26 @@ class ModeControlBridgeTest {
 
         assertEquals("dnd", ModeStore.getCurrentActiveModeId(context))
     }
+
+    @Test
+    fun `settings provider watch_set_mode endpoint toggles cinema mode directly in system_server`() {
+        assertTrue(ModeStore.save(context, DefaultModes.get()))
+        val now = System.currentTimeMillis()
+        val enableReq = android.os.Bundle().apply {
+            putBoolean("active", true)
+            putLong("issued_at", now)
+        }
+        val enableRes = com.banana.hypermodes.data.ModeConfigSettings.handleWatchSetMode(context, "cinema", enableReq)
+        assertEquals(true, enableRes?.getBoolean("applied"))
+        assertEquals("cinema", ModeStore.getCurrentActiveModeId(context))
+
+        val active = ConfigParser.parseConfig(Settings.Global.getString(context.contentResolver, ModeStore.CONFIG_KEY))
+        val disableReq = android.os.Bundle().apply {
+            putBoolean("active", false)
+            putLong("issued_at", active.activeModeChangedAt!! + 1)
+        }
+        val disableRes = com.banana.hypermodes.data.ModeConfigSettings.handleWatchSetMode(context, "cinema", disableReq)
+        assertEquals(true, disableRes?.getBoolean("applied"))
+        assertEquals(null, ModeStore.getCurrentActiveModeId(context))
+    }
 }

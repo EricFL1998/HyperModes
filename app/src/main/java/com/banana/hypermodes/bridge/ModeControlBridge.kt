@@ -33,18 +33,25 @@ object ModeControlBridge {
 
     internal fun applyWatchMode(context: Context, modeId: String, active: Boolean, issuedAt: Long): Boolean = update {
         ModeConfigSettings.updateConfig(context) { config ->
-            val now = System.currentTimeMillis()
-            when {
-                issuedAt <= 0L || issuedAt < now - 30_000L || issuedAt > now + 5_000L -> null
-                issuedAt <= (config.activeModeChangedAt ?: 0L) -> null
-                config.version != 1 || config.modes.none {
-                    it.id == modeId && (modeId != "bedtime" || it.type == ModeType.BEDTIME)
-                } -> null
-                active && config.activeModeId != modeId -> config.copy(activeModeId = modeId, lastModeId = modeId)
-                !active && config.activeModeId == modeId -> config.copy(activeModeId = null)
-                else -> config
-            }
+            applyWatchModeConfig(config, modeId, active, issuedAt, System.currentTimeMillis())
         }
+    }
+
+    internal fun applyWatchModeConfig(
+        config: FullConfig,
+        modeId: String,
+        active: Boolean,
+        issuedAt: Long,
+        now: Long
+    ): FullConfig? = when {
+        issuedAt <= 0L || issuedAt < now - 30_000L || issuedAt > now + 5_000L -> null
+        issuedAt <= (config.activeModeChangedAt ?: 0L) -> null
+        config.version != 1 || config.modes.none {
+            it.id == modeId && (modeId != "bedtime" || it.type == ModeType.BEDTIME)
+        } -> null
+        active && config.activeModeId != modeId -> config.copy(activeModeId = modeId, lastModeId = modeId)
+        !active && config.activeModeId == modeId -> config.copy(activeModeId = null)
+        else -> config
     }
 
     private inline fun update(commit: () -> Boolean): Boolean {
