@@ -192,12 +192,28 @@ class BedtimeController(
             results += StepResult.fail("updateWakeSchedule", "skipped: wake alarm not saved")
         }
 
+        // The schedule is complete only after both storage locations were saved.
+        // The Clock master switch must be enabled before setZenMode, which otherwise
+        // bails out while leaving the scheduled bedtime entry disarmed.
+        if (sleepSaved && wakeSaved) {
+            runStep(results, "setBedtimeOpenState(true)") {
+                Reflect.callStatic(bedtimeUtil, "setBedtimeOpenState", context, true)
+            }
+        }
+
         // 6. Reschedule the bedtime reminder notification.
         runStep(results, "setSleepNotification") {
             Reflect.callStatic(alarmHelper, "setSleepNotification", context)
         }
 
-        // 7. Mi Home IoT ecosystem.
+        // 7. Re-arm the scheduled bedtime entry after a complete schedule save.
+        if (sleepSaved && wakeSaved) {
+            runStep(results, "setZenMode") {
+                Reflect.callStatic(alarmHelper, "setZenMode", context)
+            }
+        }
+
+        // 8. Mi Home IoT ecosystem.
         notifyMiHome(results)
 
         return results
