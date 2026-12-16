@@ -32,81 +32,6 @@ import java.util.IdentityHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
-internal class FocusTailContent(
-    private val delegate: Any,
-    private val mainPanelContentInterface: Class<*>
-) {
-    private val proxy: Any by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
-        Proxy.newProxyInstance(
-            mainPanelContentInterface.classLoader,
-            arrayOf(mainPanelContentInterface),
-            TailInvocationHandler()
-        )
-    }
-
-    fun proxy(): Any = proxy
-
-    fun focusRecord(): Any? {
-        return runCatching {
-            Reflect.call(delegate, "getTile", ControlCenterCardHook.FOCUS_CARD_SPEC)
-        }.getOrNull()
-    }
-
-    private inner class TailInvocationHandler : InvocationHandler {
-        override fun invoke(proxy: Any, method: Method, args: Array<out Any?>?): Any? {
-            val safeArgs = args ?: emptyArray()
-            return when (method.name) {
-                "equals" -> proxy === safeArgs.firstOrNull()
-                "hashCode" -> System.identityHashCode(proxy)
-                "toString" -> "FocusTailContent(proxy=" + System.identityHashCode(proxy) + ")"
-                "getListItems" -> focusRecord()?.let { listOf(it) } ?: emptyList<Any>()
-                "available" -> {
-                    if (ControlCenterCardHook.isInEditMode(delegate)) return false
-                    val delegateAvailable = callDelegate(method, safeArgs) as? Boolean == true
-                    val recordAvailable = focusRecord() != null
-                    delegateAvailable && recordAvailable
-                }
-                "getRightOrLeft" -> true
-                "getPriority" -> 60
-                "moveElement" -> false
-                "createViewHolder" -> callDelegate(method, safeArgs) ?: defaultValue(method.returnType)
-                else -> callDelegate(method, safeArgs) ?: defaultValue(method.returnType)
-            }
-        }
-
-        private fun callDelegate(method: Method, args: Array<out Any?>): Any? {
-            return runCatching {
-                Reflect.call(delegate, method.name, *args)
-            }.recoverCatching {
-                callInterfaceDefault(method, args)
-            }.getOrNull()
-        }
-
-        private fun callInterfaceDefault(method: Method, args: Array<out Any?>): Any? {
-            if (!method.isDefault) throw NoSuchMethodException(method.name)
-            return java.lang.invoke.MethodHandles.privateLookupIn(method.declaringClass, java.lang.invoke.MethodHandles.lookup())
-                .unreflectSpecial(method, method.declaringClass)
-                .bindTo(delegate)
-                .invokeWithArguments(*args)
-        }
-
-        private fun defaultValue(returnType: Class<*>): Any? {
-            return when (returnType) {
-                Void.TYPE -> null
-                java.lang.Boolean.TYPE -> false
-                java.lang.Integer.TYPE -> 0
-                java.lang.Long.TYPE -> 0L
-                java.lang.Float.TYPE -> 0f
-                java.lang.Double.TYPE -> 0.0
-                java.lang.Short.TYPE -> 0.toShort()
-                java.lang.Byte.TYPE -> 0.toByte()
-                java.lang.Character.TYPE -> '\u0000'
-                else -> null
-            }
-        }
-    }
-}
-
 /** Control Center integration for the OS4 SystemUI tile pipeline. */
 class ControlCenterCardHook(private val module: XposedModule) {
 
@@ -185,15 +110,6 @@ class ControlCenterCardHook(private val module: XposedModule) {
                 }
                 hookPreparePanelUpdate(preparePanelUpdate)
             }.onFailure { logMsg("Focus card sizing hook unavailable on this plugin", it) }
-
-            val tailFeatureSet = validatedTailFeatureSet(pluginClassLoader)
-            if (tailFeatureSet == null) {
-                logMsg("Focus tail feature set unavailable; relying on card-style promotion only")
-            } else {
-                hookListItems(tailFeatureSet.listItemsMethod)
-                hookListItems(tailFeatureSet.listItemsMethodQsList)
-                hookDistributePanels(tailFeatureSet.distributePanelsMethod, pluginClassLoader)
-            }
 
             val pluginDetailFeatureSet = validatedPluginDetailFeatureSet(pluginClassLoader)
             if (pluginDetailFeatureSet == null) {
@@ -327,40 +243,6 @@ class ControlCenterCardHook(private val module: XposedModule) {
                     val result = chain.proceed()
                     if (applyFocusCardSizing(chain.thisObject) && focusSizingLogged.compareAndSet(false, true)) {
                         logMsg("Focus card horizontal sizing applied")
-                    }
-                    return result
-                }
-            })
-    }
-
-    private fun hookListItems(method: Method) {
-        module.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .intercept(object : XposedInterface.Hooker {
-                override fun intercept(chain: XposedInterface.Chain): Any? {
-                    val original = chain.proceed()
-                    return try {
-                        filterFocusRecord(original)
-                    } catch (t: Throwable) {
-                        logMsg("failed to filter Focus record in " + method.declaringClass.name + "." + GET_LIST_ITEMS, t)
-                        original
-                    }
-                }
-            })
-    }
-
-    private fun hookDistributePanels(method: Method, classLoader: ClassLoader) {
-        module.hook(method).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .intercept(object : XposedInterface.Hooker {
-                override fun intercept(chain: XposedInterface.Chain): Any? {
-                    val result = chain.proceed()
-                    try {
-                        if (insertFocusTailFromDistributor(chain.thisObject, classLoader) &&
-                            focusTailInsertionLogged.compareAndSet(false, true)
-                        ) {
-                            logMsg("Focus tail inserted into main panel content")
-                        }
-                    } catch (t: Throwable) {
-                        logMsg("failed to insert Focus tail in " + MAIN_PANEL_CONTENT_DISTRIBUTOR_CLASS + "." + DISTRIBUTE_PANELS, t)
                     }
                     return result
                 }
@@ -973,10 +855,6 @@ class ControlCenterCardHook(private val module: XposedModule) {
         private const val ADD_TILE = "addTile"
         private const val QS_CONTROLLER_CLASS = "miui.systemui.controlcenter.qs.QSController"
         private const val QS_CARDS_CONTROLLER_CLASS = "miui.systemui.controlcenter.panel.main.qs.QSCardsController"
-        private const val QS_LIST_CONTROLLER_CLASS = "miui.systemui.controlcenter.panel.main.qs.QSListController"
-        private const val MAIN_PANEL_CONTENT_CLASS = "miui.systemui.controlcenter.panel.main.MainPanelContent"
-        private const val MAIN_PANEL_CONTENT_DISTRIBUTOR_CLASS =
-            "miui.systemui.controlcenter.panel.main.MainPanelContentDistributor"
         private const val SECONDARY_PARAMS_KT_CLASS =
             "miui.systemui.controlcenter.panel.secondary.SecondaryParamsKt"
         private const val DETAIL_PANEL_PARAMS_CLASS =
@@ -987,70 +865,17 @@ class ControlCenterCardHook(private val module: XposedModule) {
         private const val GET_QS_LIST_EXCLUDE_TILE_SPECS = "getQsListExcludeTileSpecs"
         private const val GET_QS_LIST_START_EXCLUDE_TILE_SPECS = "getQsListStartExcludeTileSpecs"
         private const val PREPARE_PANEL_UPDATE = "preparePanelUpdate"
-        private const val GET_LIST_ITEMS = "getListItems"
-        private const val DISTRIBUTE_PANELS = "distributePanels"
-        private const val RIGHT_PANEL_CONTENT = "rightPanelContent"
-        private const val RIGHT_FOOTER_SPACE = "rightFooterSpace"
-        private const val CHILD_CONTROLLERS = "childControllers"
         private val installLock = Any()
         private val installedLoaders = mutableListOf<WeakReference<ClassLoader>>()
         private val persistLock = Any()
         private val persistedFactories = java.util.WeakHashMap<Any, MutableSet<Int>>()
         private val persistingFactories = java.util.WeakHashMap<Any, MutableSet<Int>>()
         private val persistFailureTypes = mutableSetOf<String>()
-        private val tailContentLock = Any()
-        private val tailContents = mutableListOf<TailContentEntry>()
         private val appendShapeLogged = AtomicBoolean(false)
         private val focusSizingLogged = AtomicBoolean(false)
-        private val focusTailInsertionLogged = AtomicBoolean(false)
-
-        internal fun focusTailContent(
-            delegate: Any,
-            mainPanelContentInterface: Class<*>
-        ): FocusTailContent = synchronized(tailContentLock) {
-            pruneTailContentsLocked()
-            tailContents.firstOrNull { entry ->
-                entry.classLoader.get() === mainPanelContentInterface.classLoader &&
-                    entry.delegate.get() === delegate
-            }?.tail?.get()?.let { return@synchronized it }
-
-            val tail = FocusTailContent(delegate, mainPanelContentInterface)
-            tailContents += TailContentEntry(
-                classLoader = WeakReference(mainPanelContentInterface.classLoader),
-                delegate = WeakReference(delegate),
-                tail = WeakReference(tail)
-            )
-            tail
-        }
-
-        internal fun focusTailContent(delegate: Any, pluginClassLoader: ClassLoader): FocusTailContent {
-            val mainPanelContentInterface = loadClass(pluginClassLoader, MAIN_PANEL_CONTENT_CLASS)
-            return focusTailContent(delegate, mainPanelContentInterface)
-        }
 
         private fun loadClass(loader: ClassLoader, name: String): Class<*> =
             Class.forName(name, false, loader)
-
-        private fun pruneTailContentsLocked() {
-            tailContents.removeAll { entry ->
-                entry.classLoader.get() == null || entry.delegate.get() == null || entry.tail.get() == null
-            }
-        }
-
-        private data class TailContentEntry(
-            val classLoader: WeakReference<ClassLoader>,
-            val delegate: WeakReference<Any>,
-            val tail: WeakReference<FocusTailContent>
-        )
-
-        internal data class TailFeatureSet(
-            val listItemsMethod: Method,
-            val listItemsMethodQsList: Method,
-            val distributePanelsMethod: Method,
-            val rightPanelContentField: Field,
-            val rightFooterSpaceField: Field,
-            val childControllersField: Field
-        )
 
         internal data class PluginDetailFeatureSet(
             val secondaryParamsFromMethod: Method,
@@ -1091,51 +916,6 @@ class ControlCenterCardHook(private val module: XposedModule) {
             }
         }
 
-        internal fun validatedTailFeatureSet(classLoader: ClassLoader): TailFeatureSet? {
-            return try {
-                val cardsControllerClass = loadClass(classLoader, QS_CARDS_CONTROLLER_CLASS)
-                val qsListControllerClass = loadClass(classLoader, QS_LIST_CONTROLLER_CLASS)
-                val distributorClass = loadClass(classLoader, MAIN_PANEL_CONTENT_DISTRIBUTOR_CLASS)
-                val listItemsMethod = cardsControllerClass.getDeclaredMethod(GET_LIST_ITEMS)
-                    .also { it.isAccessible = true }
-                val listItemsMethodQsList = qsListControllerClass.getDeclaredMethod(GET_LIST_ITEMS)
-                    .also { it.isAccessible = true }
-                val distributePanelsMethod = distributorClass
-                    .getDeclaredMethod(DISTRIBUTE_PANELS, Boolean::class.javaPrimitiveType)
-                    .also { it.isAccessible = true }
-                if (listItemsMethod.parameterTypes.isNotEmpty() ||
-                    listItemsMethodQsList.parameterTypes.isNotEmpty() ||
-                    distributePanelsMethod.parameterTypes.size != 1
-                ) {
-                    return null
-                }
-                val rightPanelContentField = accessibleField(distributorClass, RIGHT_PANEL_CONTENT)
-                val rightFooterSpaceField = accessibleField(distributorClass, RIGHT_FOOTER_SPACE)
-                val childControllersField = accessibleField(distributorClass, CHILD_CONTROLLERS)
-                if (!MutableList::class.java.isAssignableFrom(rightPanelContentField.type) ||
-                    !Iterable::class.java.isAssignableFrom(childControllersField.type)
-                ) {
-                    return null
-                }
-                TailFeatureSet(
-                    listItemsMethod = listItemsMethod,
-                    listItemsMethodQsList = listItemsMethodQsList,
-                    distributePanelsMethod = distributePanelsMethod,
-                    rightPanelContentField = rightPanelContentField,
-                    rightFooterSpaceField = rightFooterSpaceField,
-                    childControllersField = childControllersField
-                )
-            } catch (_: Throwable) {
-                null
-            }
-        }
-
-        private fun accessibleField(clazz: Class<*>, name: String): Field {
-            val field = clazz.getDeclaredField(name)
-            field.isAccessible = true
-            return field
-        }
-
         internal fun appendFocusSpec(result: Any?): Any? {
             if (result == null || result !is List<*>) return result
             val specs = ArrayList<String>(result.size + 1)
@@ -1145,129 +925,6 @@ class ControlCenterCardHook(private val module: XposedModule) {
             }
             if (!specs.contains(FOCUS_CARD_SPEC)) specs += FOCUS_CARD_SPEC
             return specs
-        }
-
-        internal fun filterFocusRecord(items: Any?): Any? {
-            if (items !is List<*>) return items
-            return try {
-                val filtered = ArrayList<Any>(items.size)
-                for (item in items) {
-                    val record = item ?: return items
-                    val spec = recordSpec(record) ?: return items
-                    if (spec != FOCUS_CARD_SPEC) filtered += record
-                }
-                filtered
-            } catch (_: Throwable) {
-                items
-            }
-        }
-
-        internal fun insertFocusTail(
-            rightPanelContent: MutableList<Any>,
-            tailProxy: Any,
-            rightFooterSpace: Any?
-        ): Boolean {
-            val original = rightPanelContent.toList()
-            rightPanelContent.removeAll { it === tailProxy }
-            val deviceCenterIndex = rightPanelContent.indexOfFirst { item ->
-                item.javaClass.simpleName == "DeviceCenterEntryController"
-            }
-            val qsListIndex = rightPanelContent.indexOfFirst { item ->
-                item.javaClass.simpleName == "QSListController"
-            }
-            val insertIndex = when {
-                deviceCenterIndex >= 0 -> deviceCenterIndex + 1
-                qsListIndex >= 0 -> qsListIndex
-                else -> {
-                    val footerIndex = rightFooterSpace?.let { footer ->
-                        rightPanelContent.indexOfFirst { it === footer }
-                    } ?: -1
-                    if (footerIndex >= 0) footerIndex else rightPanelContent.size
-                }
-            }
-            rightPanelContent.add(insertIndex, tailProxy)
-            return rightPanelContent.size != original.size ||
-                rightPanelContent.indices.any { index -> rightPanelContent[index] !== original[index] }
-        }
-
-        internal fun insertFocusTailFromDistributor(distributor: Any?, classLoader: ClassLoader): Boolean {
-            if (distributor == null) return false
-            val featureSet = validatedTailFeatureSet(classLoader) ?: return false
-            return try {
-                val rightPanelContent = featureSet.rightPanelContentField.get(distributor) as? MutableList<*>
-                    ?: return false
-                val rightFooterSpace = featureSet.rightFooterSpaceField.get(distributor)
-                val childControllers = featureSet.childControllersField.get(distributor) as? Iterable<*>
-                    ?: return false
-
-                if (isInEditMode(distributor)) {
-                    val cardsControllerClass = loadClass(classLoader, QS_CARDS_CONTROLLER_CLASS)
-                    val cardsController = childControllers.firstOrNull {
-                        it != null && it.javaClass == cardsControllerClass
-                    } ?: return false
-                    val tailContent = focusTailContent(cardsController, classLoader)
-                    val tailProxy = tailContent.proxy()
-                    @Suppress("UNCHECKED_CAST")
-                    (rightPanelContent as MutableList<Any>).removeAll { it === tailProxy }
-                    return false
-                }
-
-                HyperLog.d(
-                    "ControlCenterCardHook",
-                    "rightPanelContent structure (" + rightPanelContent.size + " items):"
-                )
-                rightPanelContent.forEachIndexed { index, item ->
-                    val className = item?.javaClass?.simpleName ?: "null"
-                    HyperLog.d("ControlCenterCardHook", "  [$index] $className")
-                }
-
-                val cardsControllerClass = loadClass(classLoader, QS_CARDS_CONTROLLER_CLASS)
-                val cardsController = childControllers.firstOrNull { child ->
-                    child != null && child.javaClass == cardsControllerClass
-                } ?: return false
-                val tailContent = focusTailContent(cardsController, classLoader)
-                val tailProxy = tailContent.proxy()
-                tailContent.focusRecord() ?: return false
-
-                @Suppress("UNCHECKED_CAST")
-                insertFocusTail(rightPanelContent as MutableList<Any>, tailProxy, rightFooterSpace)
-            } catch (_: Throwable) {
-                false
-            }
-        }
-
-        internal fun recordSpec(record: Any): String? {
-            return runCatching { Reflect.call(record, "getSpec") as? String }.getOrNull()
-        }
-
-        internal fun isInEditMode(instance: Any): Boolean {
-            return try {
-                val modeControllerProvider = findFieldByType(instance.javaClass, "modeController", "mainPanelModeController")
-                    ?.let { field ->
-                        field.isAccessible = true
-                        field.get(instance)
-                    }
-                val modeController = Reflect.call(modeControllerProvider ?: return false, "get")
-                val mode = Reflect.call(modeController ?: return false, "getMode")
-                mode.toString() == "EDIT"
-            } catch (_: Throwable) {
-                false
-            }
-        }
-
-        private fun findFieldByType(clazz: Class<*>, vararg names: String): Field? {
-            var current: Class<*>? = clazz
-            while (current != null) {
-                for (name in names) {
-                    try {
-                        return current.getDeclaredField(name)
-                    } catch (_: NoSuchFieldException) {
-                        continue
-                    }
-                }
-                current = current.superclass
-            }
-            return null
         }
 
         internal fun applyFocusCardSizing(controller: Any?): Boolean {
