@@ -8,7 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
-import android.provider.Settings
+import android.os.UserManager
 import android.util.Log
 import com.banana.hypermodes.protocol.PackageLifecyclePolicy
 import com.banana.hypermodes.protocol.Protocol
@@ -40,6 +40,13 @@ class DeskClockHook(private val module: XposedModule) {
     private val suppressSetZenModeExit = ThreadLocal.withInitial { false }
 
     /**
+     * Set when a nested ZenModeUtil.enterZenMode/exitZenMode hook already
+     * handled (or suppressed) the state transition inside AlarmHelper.setZenMode,
+     * so the outer hook skips emitting a duplicate or conflicting signal.
+     */
+    private val zenTransitionHandled = ThreadLocal.withInitial { false }
+
+    /**
      * True synchronously inside AlarmService.handleAlarm for the wake alarm.
      * handleAlarm auto-disables a non-repeating wake alarm when it FIRES
      * (AlarmHelper.enableAlarm(MIN_VALUE, false)) — that nested call must not
@@ -56,6 +63,10 @@ class DeskClockHook(private val module: XposedModule) {
      */
     @Volatile
     private var wakeAlarmSessionActive = false
+
+    /** True while bedtime was started by an external Android AutomaticZenRule. */
+    @Volatile
+    private var externalBedtimeActive = false
 
     fun install(classLoader: ClassLoader) {
         val attach = Application::class.java.getDeclaredMethod("attach", Context::class.java)
@@ -402,6 +413,7 @@ class DeskClockHook(private val module: XposedModule) {
                 .intercept(object : XposedInterface.Hooker {
                     override fun intercept(chain: XposedInterface.Chain): Any? {
                         if (name == "exitZenMode" && suppressSetZenModeExit.get() == true) {
+                            zenTransitionHandled.set(true)
                             try {
                                 val heldContext = chain.getArg(0) as? Context
                                 if (heldContext != null) {
@@ -414,13 +426,19 @@ class DeskClockHook(private val module: XposedModule) {
                             }
                             return null
                         }
+                        val context = chain.getArg(0) as? Context
+                        val ready = context != null && isBedtimeReady(context, classLoader)
                         val result = chain.proceed()
+                        if (context == null || !ready) return result
+                        zenTransitionHandled.set(true)
                         // A real (unsuppressed) exit ends the wake-alarm session:
                         // dismiss, snooze cancel, skip-once, and manual mode-off
                         // all funnel through exitZenMode.
-                        if (name == "exitZenMode") wakeAlarmSessionActive = false
+                        if (name == "exitZenMode") {
+                            wakeAlarmSessionActive = false
+                            externalBedtimeActive = false
+                        }
                         try {
-                            val context = chain.getArg(0) as? Context ?: return result
                             val active = readInZenMode(context, classLoader, fallback)
                             sendBedtimeState(context, active, if (active) "ZEN_ENTERED" else "ZEN_EXITED")
                         } catch (t: Throwable) {
@@ -432,16 +450,20 @@ class DeskClockHook(private val module: XposedModule) {
         }
         log("ZenModeUtil enter/exit hooked")
 
-        // 自动睡眠进入走 AlarmHelper.setZenMode（time-aware），而非 ZenModeUtil.enterZenMode；
-        // 不 hook 这里，到睡眠时间 DeskClock 自动进入勿扰时 HyperModes 收不到 ON 信号。
+        // Keep the wake-alarm hold around AlarmHelper.setZenMode and emit a fallback
+        // signal only if inZenMode changes without hitting ZenModeUtil directly.
         hookAlarmHelperSetZenMode(classLoader)
 
     }
 
     /**
      * AlarmHelper.setZenMode is the time-aware entry used by the scheduled sleep
-     * start/stop sequence. After it runs, read MIUI's actual 勿扰 (silence_mode)
-     * state and push the result so bedtime mode follows the scheduled transition.
+     * start/stop sequence. It returns early while sleep is unsupported or the user
+     * is locked in Direct Boot, and otherwise delegates to ZenModeUtil.enterZenMode
+     * or exitZenMode (which already broadcast the persisted BedtimeAlarm/inZenMode
+     * flag). Avoid reading Settings.System.silence_mode because HyperOS 4 routes
+     * SoundMode.setZenModeOn through NotificationManager.setZenMode without writing
+     * silence_mode.
      */
     private fun hookAlarmHelperSetZenMode(classLoader: ClassLoader) {
         val alarmHelper = try {
@@ -461,36 +483,55 @@ class DeskClockHook(private val module: XposedModule) {
             .intercept(object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val context = chain.getArg(0) as? Context ?: return chain.proceed()
+                    if (!isBedtimeReady(context, classLoader)) return chain.proceed()
                     // 睡眠会话进行中（闹钟已响未关/贪睡待响）时，setZenMode 的
                     // 时间窗退出分支一律按住——响铃/贪睡导致的 ALARM_CHANGED 也会
                     // 异步走到这里。睡眠模式只能被"关闭本次闹钟"结束；下一晚的
                     // ACTION_ENTER_ZENMODE 调度仍会照常执行。
-                    val hold = shouldHoldWakeTimeExit(context, classLoader)
+                    val wasSuppressed = suppressSetZenModeExit.get() == true
+                    val hold = !wasSuppressed && shouldHoldWakeTimeExit(context, classLoader)
+                    val wasInZen = readInZenMode(context, classLoader, false)
+                    val hadOuterTransition = zenTransitionHandled.get() == true
+                    zenTransitionHandled.set(false)
                     if (hold) suppressSetZenModeExit.set(true)
                     try {
                         val result = chain.proceed()
                         try {
-                            val active = readMiuiZenMode(context)
-                            sendBedtimeState(context, active, if (active) "ZEN_ENTERED" else "ZEN_EXITED")
+                            if (zenTransitionHandled.get() != true && suppressSetZenModeExit.get() != true) {
+                                val nowInZen = readInZenMode(context, classLoader, wasInZen)
+                                if (nowInZen != wasInZen) {
+                                    sendBedtimeState(
+                                        context,
+                                        nowInZen,
+                                        if (nowInZen) "ZEN_ENTERED" else "ZEN_EXITED"
+                                    )
+                                }
+                            }
                         } catch (t: Throwable) {
                             log("setZenMode broadcast failed: $t")
                         }
                         return result
                     } finally {
                         if (hold) suppressSetZenModeExit.set(false)
+                        zenTransitionHandled.set(hadOuterTransition)
                     }
                 }
             })
         log("AlarmHelper.setZenMode hooked")
     }
 
-    /** MIUI 勿扰状态：silence_mode == 4 表示勿扰开启（与 DeviceController 一致）。 */
-    private fun readMiuiZenMode(context: Context): Boolean =
-        try {
-            Settings.System.getInt(context.contentResolver, "silence_mode", 0) == 4
-        } catch (_: Throwable) {
-            false
-        }
+    /** Matches DeskClock's entry guard in AlarmHelper.setZenMode and ZenModeUtil. */
+    private fun isBedtimeReady(context: Context, classLoader: ClassLoader): Boolean {
+        val unlocked = runCatching {
+            context.getSystemService(UserManager::class.java)?.isUserUnlocked != false
+        }.getOrDefault(true)
+        if (!unlocked) return false
+        return runCatching {
+            classLoader.loadClass(CLS_MIUI_SDK)
+                .getDeclaredMethod("isSupportSleep")
+                .invoke(null) as? Boolean != false
+        }.getOrDefault(true)
+    }
 
     private fun hookAlarmSkip(classLoader: ClassLoader) {
         val alarmHelper = try {
@@ -780,13 +821,17 @@ class DeskClockHook(private val module: XposedModule) {
 
         // Sync state: if Android bedtime is on but DeskClock is off, start it
         if (bedtimeActive && !currentlyInSleep) {
+            externalBedtimeActive = true
             log("Android bedtime activated externally, starting DeskClock bedtime")
             return controller.startBedtime()
         }
         // If Android bedtime is off but DeskClock is on, stop it
-        else if (!bedtimeActive && currentlyInSleep) {
-            log("Android bedtime deactivated externally, stopping DeskClock bedtime")
-            return controller.stopBedtime()
+        else if (!bedtimeActive && externalBedtimeActive) {
+            externalBedtimeActive = false
+            if (currentlyInSleep) {
+                log("Android bedtime deactivated externally, stopping DeskClock bedtime")
+                return controller.stopBedtime()
+            }
         }
 
         return emptyList()
@@ -867,6 +912,7 @@ class DeskClockHook(private val module: XposedModule) {
         private const val CLS_ALARM_HELPER = "com.android.deskclock.util.AlarmHelper"
         private const val CLS_ALARM = "com.android.deskclock.Alarm"
         private const val CLS_FBE_UTIL = "com.android.deskclock.util.FBEUtil"
+        private const val CLS_MIUI_SDK = "com.android.deskclock.addition.MiuiSdk"
         private const val KEY_IN_ZENMODE = "inZenMode"
         private const val ACTION_DESKCLOCK_ALARM_ALERT = "com.android.deskclock.ALARM_ALERT"
         private const val CLS_ALERT_ACTIVITY = "com.android.deskclock.alarm.alert.AlarmAlertFullScreenActivity"

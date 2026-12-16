@@ -128,7 +128,13 @@ class SystemAutomationEngine(private val context: Context) {
                 Intent.ACTION_SCREEN_OFF -> handleScreenEvent("灭屏")
                 Intent.ACTION_USER_PRESENT -> handleScreenEvent("解锁")
                 Protocol.ACTION_ALARM_RINGING -> {
-                    if (isFromDeskClock(c, getSentFromPackage(), getSentFromUid())) handleAlarmEvent()
+                    val sentFromPackage = getSentFromPackage()
+                    val sentFromUid = getSentFromUid()
+                    if (isFromDeskClock(c, sentFromPackage, sentFromUid)) {
+                        handleAlarmEvent()
+                    } else {
+                        HyperLog.w(TAG, "Rejected alarm ringing signal from package=$sentFromPackage uid=$sentFromUid")
+                    }
                     return
                 }
                 Intent.ACTION_TIME_TICK,

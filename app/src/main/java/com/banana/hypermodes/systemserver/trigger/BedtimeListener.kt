@@ -26,7 +26,12 @@ class BedtimeListener(
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != Protocol.ACTION_BEDTIME_ACTIVE) return
-            if (!isFromDeskClock(context, getSentFromPackage(), getSentFromUid())) return
+            val sentFromPackage = getSentFromPackage()
+            val sentFromUid = getSentFromUid()
+            if (!isFromDeskClock(context, sentFromPackage, sentFromUid)) {
+                HyperLog.w(TAG, "Rejected bedtime signal from package=$sentFromPackage uid=$sentFromUid")
+                return
+            }
             val active = intent.getBooleanExtra(Protocol.EXTRA_IN_SLEEP_MODE, false)
             val reason = intent.getStringExtra(Protocol.EXTRA_BEDTIME_REASON)
             val eventTime = intent.getLongExtra(Protocol.EXTRA_EVENT_TIME, 0L)
