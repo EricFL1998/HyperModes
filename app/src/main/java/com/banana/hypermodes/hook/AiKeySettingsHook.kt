@@ -3,9 +3,11 @@ package com.banana.hypermodes.hook
 import android.app.Activity
 import android.app.ActivityOptions
 import android.content.Context
+import android.content.ContentResolver
 import android.content.Intent
 import android.provider.Settings
 import android.util.Log
+import com.banana.hypermodes.R
 import com.banana.hypermodes.protocol.Protocol
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
@@ -28,10 +30,15 @@ import java.lang.reflect.Proxy
 class AiKeySettingsHook(private val module: XposedModule) {
 
     fun install(classLoader: ClassLoader) {
+        installLegacy(classLoader)
+        installV2(classLoader)
+    }
+
+    private fun installLegacy(classLoader: ClassLoader) {
         val fragmentClass = try {
             classLoader.loadClass(FRAGMENT_CLASS)
         } catch (t: Throwable) {
-            log("AI key settings fragment not found: ${t.message}")
+            log("Legacy AI key settings fragment not found: ${t.message}")
             return
         }
 
@@ -44,7 +51,93 @@ class AiKeySettingsHook(private val module: XposedModule) {
         }
         hookValueGetter(fragmentClass)
         hookDropDownValueSetter(classLoader)
-        log("AI key settings hook installed")
+        log("Legacy AI key settings hook installed")
+    }
+
+    private fun installV2(classLoader: ClassLoader) {
+        try {
+            val itemUtilsClass = classLoader.loadClass(MI_AI_ITEM_UTILS)
+            hookV2List(itemUtilsClass)
+            hookV2SetFunction(itemUtilsClass)
+            log("AI key V2 settings hook installed")
+        } catch (t: Throwable) {
+            log("AI key V2 settings hook unavailable: ${t.message}")
+        }
+    }
+
+    private fun hookV2List(itemUtilsClass: Class<*>) {
+        val method = itemUtilsClass.getDeclaredMethod(
+            "getClickAiItemListJsonString",
+            Context::class.java,
+            String::class.java
+        ).apply { isAccessible = true }
+        module.hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept(object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val result = chain.proceed()
+                    val original = result as? String ?: return result
+                    val context = chain.getArg(0) as? Context ?: return original
+                    val action = chain.getArg(1) as? String
+                    val target = readTarget(context, action)
+                    val selectedKind = when {
+                        target?.startsWith("mode:") == true -> AiKeyV2Items.KIND_MODE
+                        target?.startsWith("automation:") == true -> AiKeyV2Items.KIND_AUTOMATION
+                        else -> null
+                    }
+                    val moduleContext = runCatching {
+                        context.createPackageContext(
+                            Protocol.MODULE_PACKAGE,
+                            Context.CONTEXT_IGNORE_SECURITY
+                        )
+                    }.getOrNull()
+                    val chinese = context.resources.configuration.locales[0]
+                        .language.startsWith("zh")
+                    val modeLabel = moduleContext?.getString(R.string.ai_key_section_modes)
+                        ?: if (chinese) "模式" else "Modes"
+                    val automationLabel =
+                        moduleContext?.getString(R.string.ai_key_section_automations)
+                            ?: if (chinese) "自动化" else "Automations"
+                    return AiKeyV2Items.inject(
+                        original,
+                        selectedKind,
+                        modeLabel,
+                        automationLabel
+                    )
+                }
+            })
+    }
+
+    private fun hookV2SetFunction(itemUtilsClass: Class<*>) {
+        val method = itemUtilsClass.getDeclaredMethod(
+            "setFunction",
+            Context::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java
+        ).apply { isAccessible = true }
+        module.hook(method)
+            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+            .intercept(object : XposedInterface.Hooker {
+                override fun intercept(chain: XposedInterface.Chain): Any? {
+                    val context = chain.getArg(0) as? Context ?: return chain.proceed()
+                    val action = chain.getArg(1) as? String
+                    val function = chain.getArg(2) as? String
+                    val press = pressForV2Action(action)
+                    if (function == Protocol.AI_KEY_ACTION_MODE ||
+                        function == Protocol.AI_KEY_ACTION_AUTOMATION
+                    ) {
+                        if (press != null) {
+                            launchPicker(context, press, kindOf(function))
+                        }
+                        return false
+                    }
+                    if (press != null) {
+                        clearTarget(context, press)
+                    }
+                    return chain.proceed()
+                }
+            })
     }
 
     /** hook 方法并在原逻辑执行后回调。 */
@@ -315,6 +408,14 @@ class AiKeySettingsHook(private val module: XposedModule) {
             val activity = invokeNoArg(fragment, "getActivity") as? Context
                 ?: invokeNoArg(fragment, "getContext") as? Context
                 ?: return
+            launchPicker(activity, press, kind)
+        } catch (t: Throwable) {
+            log("launchPicker failed: ${t.message}")
+        }
+    }
+
+    private fun launchPicker(host: Context, press: String, kind: String) {
+        try {
             val intent = Intent().apply {
                 setClassName(
                     Protocol.MODULE_PACKAGE,
@@ -323,12 +424,12 @@ class AiKeySettingsHook(private val module: XposedModule) {
                 putExtra(Protocol.AI_KEY_EXTRA_PRESS, press)
                 putExtra(Protocol.AI_KEY_EXTRA_KIND, kind)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                if (activity !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (host !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             val options = ActivityOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
             // 让原生下拉框先收起，避免返回后弹层残留。
             android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                runCatching { activity.startActivity(intent, options) }
+                runCatching { host.startActivity(intent, options) }
                     .onFailure { log("launchPicker failed: ${it.message}") }
             }, 150)
         } catch (t: Throwable) {
@@ -372,9 +473,20 @@ class AiKeySettingsHook(private val module: XposedModule) {
             val resolver = (fragment.javaClass.methods.firstOrNull {
                 it.name == "getContentResolver" && it.parameterTypes.isEmpty()
             }?.invoke(fragment) as? android.content.ContentResolver) ?: return
-            writeSettingDirect(resolver, targetKeyFor(press), "")
-            writeSettingDirect(resolver, labelKeyFor(press), "")
+            clearTarget(resolver, press)
         }
+    }
+
+    private fun clearTarget(context: Context, press: String) {
+        clearTarget(context.contentResolver, press)
+    }
+
+    private fun clearTarget(
+        resolver: ContentResolver,
+        press: String
+    ) {
+        writeSettingDirect(resolver, targetKeyFor(press), "")
+        writeSettingDirect(resolver, labelKeyFor(press), "")
     }
 
     private fun writeSettingDirect(
@@ -397,6 +509,29 @@ class AiKeySettingsHook(private val module: XposedModule) {
             .getMethod("getCurrentUser").invoke(null) as? Int ?: 0
     } catch (t: Throwable) {
         0
+    }
+
+    private fun pressForV2Action(action: String?): String? = when (action) {
+        Protocol.AI_KEY_LONG -> Protocol.AI_KEY_PRESS_LONG
+        Protocol.AI_KEY_DOUBLE_CLICK, Protocol.AI_KEY_CLICK -> Protocol.AI_KEY_PRESS_CLICK
+        else -> null
+    }
+
+    private fun readTarget(context: Context, action: String?): String? {
+        val key = when (pressForV2Action(action)) {
+            Protocol.AI_KEY_PRESS_LONG -> Protocol.AI_KEY_TARGET_LONG
+            Protocol.AI_KEY_PRESS_CLICK -> Protocol.AI_KEY_TARGET_CLICK
+            else -> return null
+        }
+        return runCatching {
+            val method = Settings.System::class.java.getMethod(
+                "getStringForUser",
+                ContentResolver::class.java,
+                String::class.java,
+                Int::class.javaPrimitiveType!!
+            )
+            method.invoke(null, context.contentResolver, key, currentUserId()) as? String
+        }.getOrNull()?.trim()
     }
 
     /** 下拉框选中的功能码 → picker 目标类型。 */
@@ -468,6 +603,7 @@ class AiKeySettingsHook(private val module: XposedModule) {
         private const val TAG = "HyperModes.AiKeySettings"
         private const val FRAGMENT_CLASS =
             "com.miui.miinput.gesture.aikey.GestureShortcutAiKeySettingsActivity\$a"
+        private const val MI_AI_ITEM_UTILS = "miui.hardware.input.shortcut.MiAiItemUtils"
         private const val HYPERMODES_PREFIX = "hypermodes_"
         private const val VALUE_NONE = "none"
         private const val KIND_APP = "app"

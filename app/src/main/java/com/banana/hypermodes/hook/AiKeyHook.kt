@@ -37,11 +37,19 @@ class AiKeyHook(private val module: XposedModule) {
     private var systemContext: Context? = null
 
     fun install(classLoader: ClassLoader) {
+        val legacyInstalled = installLegacyRule(classLoader)
+        val v2Installed = installV2Rule(classLoader)
+        if (!legacyInstalled && !v2Installed) {
+            log("MiAiKeyRule and MiAiKeyRuleV2 not found (AI key unsupported on this build)")
+        }
+    }
+
+    private fun installLegacyRule(classLoader: ClassLoader): Boolean {
         val ruleClass = try {
             classLoader.loadClass(MI_AI_KEY_RULE)
         } catch (t: Throwable) {
-            log("MiAiKeyRule not found (AI key unsupported on this build): ${t.message}")
-            return
+            log("Legacy MiAiKeyRule not found: ${t.message}")
+            return false
         }
 
         hookFunctionGetters(classLoader)
@@ -69,7 +77,122 @@ class AiKeyHook(private val module: XposedModule) {
         } catch (t: Throwable) {
             log("Failed to hook MiAiKeyRule.triggerFunction: ${t.message}")
         }
+        return true
     }
+
+    private fun installV2Rule(classLoader: ClassLoader): Boolean {
+        val ruleClass = try {
+            classLoader.loadClass(MI_AI_KEY_RULE_V2)
+        } catch (t: Throwable) {
+            log("MiAiKeyRuleV2 not found: ${t.message}")
+            return false
+        }
+        val aiItemClass = try {
+            classLoader.loadClass(MI_AI_ITEM)
+        } catch (t: Throwable) {
+            log("MiAiItemUtils.AiItem not found: ${t.message}")
+            return false
+        }
+
+        try {
+            val trigger = ruleClass.getDeclaredMethod(
+                "triggerFunction",
+                aiItemClass,
+                String::class.java
+            ).apply { isAccessible = true }
+            module.hook(trigger)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(object : XposedInterface.Hooker {
+                    override fun intercept(chain: XposedInterface.Chain): Any? {
+                        val function = readAiItemFunction(chain.getArg(0))
+                        val action = chain.getArg(1) as? String
+                        if (function != null && function.startsWith(HYPERMODES_PREFIX)) {
+                            val ok = executeHyperModesAction(function, action)
+                            log("AI key V2 $action -> $function (ok=$ok)")
+                            return null
+                        }
+                        return chain.proceed()
+                    }
+                })
+            log("MiAiKeyRuleV2.triggerFunction hooked")
+        } catch (t: Throwable) {
+            log("Failed to hook MiAiKeyRuleV2.triggerFunction: ${t.message}")
+        }
+
+        val handleClass = try {
+            classLoader.loadClass(HANDLE_MI_AI_KEY_V2)
+        } catch (t: Throwable) {
+            log("MiAiKeyRuleV2.HandleMiAiKey not found: ${t.message}")
+            return true
+        }
+        hookV2Getter(
+            handleClass,
+            "getDoubleClickFunction",
+            Protocol.AI_KEY_TARGET_CLICK,
+            aiItemClass
+        )
+        hookV2Getter(
+            handleClass,
+            "getLongPressFunction",
+            Protocol.AI_KEY_TARGET_LONG,
+            aiItemClass
+        )
+        return true
+    }
+
+    private fun hookV2Getter(
+        handleClass: Class<*>,
+        methodName: String,
+        targetKey: String,
+        aiItemClass: Class<*>
+    ) {
+        try {
+            val method = handleClass.getDeclaredMethod(methodName).apply { isAccessible = true }
+            module.hook(method)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(object : XposedInterface.Hooker {
+                    override fun intercept(chain: XposedInterface.Chain): Any? {
+                        val function = derivedFunction(targetKey)
+                        if (function != null) {
+                            createHyperModesAiItem(aiItemClass, function)?.let { return it }
+                        }
+                        return chain.proceed()
+                    }
+                })
+            log("MiAiKeyRuleV2.$methodName hooked")
+        } catch (t: Throwable) {
+            log("Failed to hook MiAiKeyRuleV2.$methodName: ${t.message}")
+        }
+    }
+
+    private fun createHyperModesAiItem(aiItemClass: Class<*>, function: String): Any? {
+        val constructor = aiItemClass.declaredConstructors.firstOrNull { candidate ->
+            val types = candidate.parameterTypes
+            types.size == 6 &&
+                types[0] == Int::class.javaPrimitiveType &&
+                types[1] == Boolean::class.javaPrimitiveType &&
+                types.drop(2).all { it == String::class.java }
+        }?.apply { isAccessible = true } ?: run {
+            log("MiAiItemUtils.AiItem compatible constructor not found")
+            return null
+        }
+        return runCatching {
+            constructor.newInstance(
+                2,
+                false,
+                "",
+                function,
+                "icon_input_ai_key",
+                ""
+            )
+        }.onFailure {
+            log("Failed to create HyperModes AiItem: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun readAiItemFunction(item: Any?): String? = runCatching {
+        item?.javaClass?.getField("mFunction")?.get(item) as? String
+    }.getOrNull()
 
     /** 让原生 getter 返回 HyperModes 功能码而不是白名单默认值。 */
     private fun hookFunctionGetters(classLoader: ClassLoader) {
@@ -148,7 +271,7 @@ class AiKeyHook(private val module: XposedModule) {
     private fun executeHyperModesAction(function: String, action: String?): Boolean {
         val context = context() ?: return false
         val targetKey = when (action) {
-            Protocol.AI_KEY_CLICK -> Protocol.AI_KEY_TARGET_CLICK
+            Protocol.AI_KEY_CLICK, Protocol.AI_KEY_DOUBLE_CLICK -> Protocol.AI_KEY_TARGET_CLICK
             Protocol.AI_KEY_LONG -> Protocol.AI_KEY_TARGET_LONG
             else -> return false
         }
@@ -318,7 +441,11 @@ class AiKeyHook(private val module: XposedModule) {
         private const val TAG = "HyperModes.AiKey"
         private const val MI_AI_KEY_RULE =
             "com.android.server.input.shortcut.singlekeyrule.MiAiKeyRule"
+        private const val MI_AI_KEY_RULE_V2 =
+            "com.android.server.input.shortcut.singlekeyrule.MiAiKeyRuleV2"
         private const val HANDLE_MI_AI_KEY = "$MI_AI_KEY_RULE\$HandleMiAiKey"
+        private const val HANDLE_MI_AI_KEY_V2 = "$MI_AI_KEY_RULE_V2\$HandleMiAiKey"
+        private const val MI_AI_ITEM = "miui.hardware.input.shortcut.MiAiItemUtils\$AiItem"
         private const val HYPERMODES_PREFIX = "hypermodes_"
     }
 }

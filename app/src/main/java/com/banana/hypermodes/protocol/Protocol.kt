@@ -171,6 +171,9 @@ object Protocol {
     /** MIUI AI 键短按功能（Settings.System）。由 MiAiKeyRule 读取并分发。 */
     const val AI_KEY_CLICK = "click_mi_ai_key"
 
+    /** 更新后的 AI 键双击功能（Settings.System），由 MiAiKeyRuleV2 读取。 */
+    const val AI_KEY_DOUBLE_CLICK = "double_click_mi_ai_key"
+
     /** MIUI AI 键长按功能（Settings.System）。 */
     const val AI_KEY_LONG = "long_press_mi_ai_key"
 
