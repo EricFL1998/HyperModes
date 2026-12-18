@@ -18,8 +18,8 @@ android {
         // reject installation on OS3 (Android 16 and older) devices.
         minSdk = 37
         targetSdk = 37
-        versionCode = 29
-        versionName = "4.0.9"
+        versionCode = 30
+        versionName = "5.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -49,6 +49,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":sdk"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.ui)

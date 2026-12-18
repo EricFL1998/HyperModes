@@ -1,6 +1,7 @@
 package com.banana.hypermodes.automation
 
 import androidx.compose.ui.graphics.Color
+import com.banana.hypermodes.data.SavedThirdPartyAction
 import com.banana.hypermodes.ui.AutomationAction
 import java.util.UUID
 
@@ -80,6 +81,8 @@ sealed class BlockType(val id: String) {
     data object SendIntent : BlockType("send_intent")
     /** TTS 朗读：用系统语音引擎朗读文本。 */
     data object Speak : BlockType("speak")
+    /** 第三方 App 通过 SDK 提供的操作。 */
+    data object ThirdPartyAction : BlockType("third_party_action")
 
     // ==================== 控制流 ====================
     data object IfCondition : BlockType("if_condition")
@@ -147,6 +150,7 @@ sealed class BlockType(val id: String) {
             OpenApp, SuspendApps, UnsuspendApps,
             SendIntent,
             Speak,
+            ThirdPartyAction,
             IfCondition, RepeatCount, Wait, Comment,
             AndCondition, OrCondition,
             CheckWifiState, CheckBluetoothState,
@@ -204,6 +208,12 @@ sealed class BlockParameter {
         override val label: String,
         val value: String
     ) : BlockParameter()
+
+    data class ActionRefParam(
+        override val key: String,
+        override val label: String,
+        val action: SavedThirdPartyAction
+    ) : BlockParameter()
 }
 
 /**
@@ -221,7 +231,8 @@ data class AutomationBlock(
 )
 
 internal fun AutomationAction.blockType(): BlockType =
-    if (intentPackage != null && intentTrigger) BlockType.TriggerIntent
+    if (thirdPartyAction != null) BlockType.ThirdPartyAction
+    else if (intentPackage != null && intentTrigger) BlockType.TriggerIntent
     else if (intentPackage != null) BlockType.SendIntent
     else BlockType.fromId(id) ?: BlockType.Unsupported(id)
 
@@ -230,6 +241,16 @@ internal fun AutomationAction.blockType(): BlockType =
  */
 fun AutomationAction.toAutomationBlock(): AutomationBlock {
     val type = blockType()
+    if (thirdPartyAction != null) {
+        return AutomationBlock(
+            id = UUID.randomUUID().toString(),
+            type = BlockType.ThirdPartyAction,
+            label = name.ifBlank { thirdPartyAction.actionLabel.ifBlank { thirdPartyAction.actionId } },
+            icon = icon,
+            iconColor = iconColor,
+            parameters = listOf(BlockParameter.ActionRefParam("action", "操作", thirdPartyAction))
+        )
+    }
     return AutomationBlock(
         id = UUID.randomUUID().toString(),
         type = type,
@@ -435,6 +456,7 @@ internal fun defaultParametersFor(type: BlockType): List<BlockParameter> = when 
     is BlockType.Speak -> listOf(
         BlockParameter.StringParam("text", "朗读文本", "")
     )
+    is BlockType.ThirdPartyAction -> emptyList()
 
     // ==================== 控制流 ====================
     is BlockType.IfCondition -> emptyList() // 条件由子块决定

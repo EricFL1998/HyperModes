@@ -76,7 +76,10 @@ data class ModeSettings(
     val wallpaper: WallpaperSet? = null,
 
     // Schedule (Legacy/Bedtime)
-    val schedule: ModeSchedule? = null
+    val schedule: ModeSchedule? = null,
+
+    // Third-party SDK actions applied by this mode
+    val appActions: List<SavedThirdPartyAction> = emptyList()
 )
 
 /**
@@ -493,7 +496,8 @@ fun Mode.toModeConfig(): ModeConfig {
         ),
         pausedApps = s.pausedApps.toList(),
         contactFilter = contactFilter,
-        wallpaper = wallpaper
+        wallpaper = wallpaper,
+        appActions = s.appActions
     )
 }
 
@@ -649,7 +653,8 @@ fun ModeConfig.toMode(isActive: Boolean = false): Mode {
                     }
                 )
             },
-            schedule = if (migratedLegacySchedule) null else schedule
+            schedule = if (migratedLegacySchedule) null else schedule,
+            appActions = appActions
         )
     )
 }

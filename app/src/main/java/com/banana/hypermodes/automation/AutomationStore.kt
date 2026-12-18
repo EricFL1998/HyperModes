@@ -6,7 +6,9 @@ import android.util.Log
 import androidx.compose.ui.graphics.Color
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import com.banana.hypermodes.data.SavedThirdPartyAction
 
 /** 持久化 DTO：与 Compose Color 解耦，便于序列化。 */
 @Serializable
@@ -230,6 +232,15 @@ internal fun BlockParameter.toDto(): ParameterDto = when (this) {
     is BlockParameter.StringParam -> ParameterDto(
         kind = "string", key = key, label = label, stringValue = value
     )
+    is BlockParameter.ActionRefParam -> ParameterDto(
+        kind = "action_ref", key = key, label = label,
+        stringValue = actionRefJson.encodeToString(action)
+    )
+}
+
+private val actionRefJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
 }
 
 internal fun ParameterDto.toParameter(): BlockParameter = when (kind) {
@@ -238,5 +249,12 @@ internal fun ParameterDto.toParameter(): BlockParameter = when (kind) {
         key, label, intValue ?: 0, intMin ?: 0, intMax ?: 100
     )
     "choice" -> BlockParameter.ChoiceParam(key, label, stringValue ?: "", options)
+    "action_ref" -> BlockParameter.ActionRefParam(
+        key,
+        label,
+        runCatching {
+            actionRefJson.decodeFromString<SavedThirdPartyAction>(stringValue ?: "")
+        }.getOrDefault(SavedThirdPartyAction("", "", "", 0))
+    )
     else -> BlockParameter.StringParam(key, label, stringValue ?: "")
 }

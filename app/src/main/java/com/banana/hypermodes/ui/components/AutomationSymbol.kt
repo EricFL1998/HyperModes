@@ -208,6 +208,7 @@ internal fun automationBlockSymbol(type: BlockType): VariableSymbol = when (type
     BlockType.UnsuspendApps -> MiuixIcons.Symbol.Unlock
     BlockType.SendIntent -> MiuixIcons.Symbol.Send
     BlockType.Speak -> MiuixIcons.Symbol.Talkback
+    BlockType.ThirdPartyAction -> MiuixIcons.Symbol.OpenWithOtherApp
     BlockType.IfCondition -> MiuixIcons.Symbol.MindMap
     BlockType.RepeatCount -> MiuixIcons.Symbol.Cycle
     BlockType.Wait -> MiuixIcons.Symbol.Waiting

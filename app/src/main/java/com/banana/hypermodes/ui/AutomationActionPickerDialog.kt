@@ -10,9 +10,12 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.ExpandMore1
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import com.banana.hypermodes.ui.components.LocalPageBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,6 +23,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -57,6 +61,14 @@ import com.banana.hypermodes.automation.localizedName
 import com.banana.hypermodes.automation.matchesQuery
 import com.banana.hypermodes.automation.toAutomationAction
 import com.banana.hypermodes.data.ImportedIntentStore
+import com.banana.hypermodes.data.SavedThirdPartyAction
+import com.banana.hypermodes.thirdparty.DiscoveredProvider
+import com.banana.hypermodes.thirdparty.ThirdPartyDiscovery
+import io.github.ericfl1998.hypermodes.sdk.ActionContext
+import io.github.ericfl1998.hypermodes.sdk.CatalogAction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import androidx.compose.foundation.lazy.LazyListScope
 import com.banana.hypermodes.data.IntentConfig
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.InputField
@@ -78,7 +90,9 @@ data class AutomationAction(
     val intentName: String? = null,
     val intentAction: String? = null,
     /** true 时创建"当"（意图触发）块，监听意图广播；false 为发送意图操作。 */
-    val intentTrigger: Boolean = false
+    val intentTrigger: Boolean = false,
+    /** 非空时表示这是一个第三方 SDK 应用操作。 */
+    val thirdPartyAction: SavedThirdPartyAction? = null
 )
 
 /** Searchable catalog of triggers, actions and conditions for the current editor scope. */
@@ -130,6 +144,50 @@ fun AutomationActionDialog(
     val importedConfigs = remember(context, show, conditionsOnly, triggersOnly) {
         if (conditionsOnly || triggersOnly) emptyList() else ImportedIntentStore.loadAllCached(context)
     }
+    val allowThirdParty = !conditionsOnly && !triggersOnly
+    val thirdPartyKey = "__third_party__"
+    var thirdPartyProviders by remember { mutableStateOf<List<DiscoveredProvider>>(emptyList()) }
+    var configuringThirdParty by remember { mutableStateOf<Pair<DiscoveredProvider, CatalogAction>?>(null) }
+    var collapsedThirdPartyApps by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(searchQuery) {
+        collapsedThirdPartyApps = if (searchQuery.isNotBlank()) {
+            emptySet()
+        } else {
+            thirdPartyProviders.map { it.packageName }.toSet()
+        }
+    }
+    LaunchedEffect(show, allowThirdParty) {
+        if (show && allowThirdParty) {
+            val discovered = withContext(Dispatchers.IO) {
+                ThirdPartyDiscovery.discover(context).providers
+            }
+            thirdPartyProviders = discovered
+            collapsedThirdPartyApps = discovered.map { it.packageName }.toSet()
+        }
+    }
+    val thirdPartyGroups: List<Pair<DiscoveredProvider, List<CatalogAction>>> = if (!allowThirdParty) {
+        emptyList()
+    } else {
+        thirdPartyProviders.mapNotNull { provider ->
+            if (provider.conflict) return@mapNotNull null
+            val actions = provider.actions.filter { action ->
+                ActionContext.AUTOMATION in action.contexts && (
+                    searchQuery.isBlank() ||
+                        provider.appLabel.contains(searchQuery, ignoreCase = true) ||
+                        provider.packageName.contains(searchQuery, ignoreCase = true) ||
+                        action.label.contains(searchQuery, ignoreCase = true) ||
+                        action.id.contains(searchQuery, ignoreCase = true) ||
+                        (action.description?.contains(searchQuery, ignoreCase = true) == true)
+                    )
+            }
+            if (actions.isEmpty()) null else provider to actions
+        }
+    }
+    val visibleThirdPartyGroups = if (selectedCategory == null || selectedCategory == thirdPartyKey) {
+        thirdPartyGroups
+    } else {
+        emptyList()
+    }
     val title = stringResource(
         when {
             triggersOnly -> R.string.automation_add_trigger
@@ -142,6 +200,7 @@ fun AutomationActionDialog(
     fun isIntentCategorySelected(packageName: String): Boolean =
         selectedCategory == packageName
 
+    Box(modifier = Modifier.fillMaxSize()) {
     GlassBottomSheet(
         backdrop = LocalPageBackdrop.current,
         show = show,
@@ -190,6 +249,17 @@ fun AutomationActionDialog(
                         onClick = { selectedCategory = config.packageName }
                     )
                 }
+                if (allowThirdParty && thirdPartyProviders.any { p ->
+                        !p.conflict && p.actions.any { ActionContext.AUTOMATION in it.contexts }
+                    }) {
+                    item(key = "cat-third-party") {
+                        CategoryChip(
+                            label = stringResource(R.string.third_party_apps),
+                            selected = selectedCategory == thirdPartyKey,
+                            onClick = { selectedCategory = thirdPartyKey }
+                        )
+                    }
+                }
             }
 
             // 分组操作列表（按分类，以粗体标题分组）
@@ -232,7 +302,10 @@ fun AutomationActionDialog(
                 state = listState,
                 contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp)
             ) {
-                if (filteredActions.isEmpty() && filteredIntentActions.isEmpty()) {
+                if (filteredActions.isEmpty() && filteredIntentActions.isEmpty() &&
+                    !(searchQuery.isBlank() && selectedCategory == thirdPartyKey && visibleThirdPartyGroups.isNotEmpty()) &&
+                    !(searchQuery.isNotBlank() && selectedCategory == null && visibleThirdPartyGroups.isNotEmpty())
+                ) {
                     item {
                         Text(
                             text = stringResource(R.string.automation_no_matching_blocks),
@@ -289,6 +362,19 @@ fun AutomationActionDialog(
                                 )
                             }
                         }
+                        thirdPartyGroupItems(
+                            groups = visibleThirdPartyGroups,
+                            collapsedApps = collapsedThirdPartyApps,
+                            onToggle = { packageName ->
+                                collapsedThirdPartyApps = if (packageName in collapsedThirdPartyApps) {
+                                    collapsedThirdPartyApps - packageName
+                                } else {
+                                    collapsedThirdPartyApps + packageName
+                                }
+                            }
+                        ) { provider, action ->
+                            configuringThirdParty = provider to action
+                        }
                     } else {
                         // 选中分类：扁平展示该分类的操作
                         if (selectedCategory is AutomationCatalog.Category) {
@@ -300,6 +386,20 @@ fun AutomationActionDialog(
                                         onDismiss()
                                     }
                                 )
+                            }
+                        } else if (selectedCategory == thirdPartyKey) {
+                            thirdPartyGroupItems(
+                                groups = visibleThirdPartyGroups,
+                                collapsedApps = collapsedThirdPartyApps,
+                                onToggle = { packageName ->
+                                    collapsedThirdPartyApps = if (packageName in collapsedThirdPartyApps) {
+                                        collapsedThirdPartyApps - packageName
+                                    } else {
+                                        collapsedThirdPartyApps + packageName
+                                    }
+                                }
+                            ) { provider, action ->
+                                configuringThirdParty = provider to action
                             }
                         } else {
                             // 选中意图类别：扁平展示该 app 的意图操作
@@ -337,8 +437,108 @@ fun AutomationActionDialog(
                             )
                         }
                     }
+                    thirdPartyGroupItems(
+                        groups = visibleThirdPartyGroups,
+                        collapsedApps = collapsedThirdPartyApps,
+                        onToggle = { packageName ->
+                            collapsedThirdPartyApps = if (packageName in collapsedThirdPartyApps) {
+                                collapsedThirdPartyApps - packageName
+                            } else {
+                                collapsedThirdPartyApps + packageName
+                            }
+                        }
+                    ) { provider, action ->
+                        configuringThirdParty = provider to action
+                    }
                 }
             }
+        }
+    }
+    configuringThirdParty?.let { (provider, action) ->
+        ThirdPartyActionConfigDialog(
+            provider = provider,
+            action = action,
+            contextType = ActionContext.AUTOMATION,
+            initial = null,
+            onDismiss = { configuringThirdParty = null },
+            onConfirm = { saved ->
+                onActionSelected(
+                    AutomationAction(
+                        id = "third_party_${provider.packageName}_${action.id}",
+                        name = action.label.ifBlank { action.id },
+                        icon = "🔌",
+                        iconColor = Color(0xFF5856D6),
+                        description = action.description.orEmpty(),
+                        thirdPartyAction = saved
+                    )
+                )
+                configuringThirdParty = null
+                onDismiss()
+            }
+        )
+    }
+    }
+}
+
+private fun LazyListScope.thirdPartyGroupItems(
+    groups: List<Pair<DiscoveredProvider, List<CatalogAction>>>,
+    collapsedApps: Set<String>,
+    onToggle: (String) -> Unit,
+    onConfigure: (DiscoveredProvider, CatalogAction) -> Unit
+) {
+    groups.forEach { (provider, actions) ->
+        val expanded = provider.packageName !in collapsedApps
+        item(key = "header-tp-${provider.packageName}") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggle(provider.packageName) }
+                    .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = provider.appLabel,
+                        style = MiuixTheme.textStyles.title3
+                    )
+                    Text(
+                        text = provider.packageName,
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+                Icon(
+                    painter = rememberSymbolPainter(
+                        if (expanded) MiuixIcons.Symbol.ExpandLess
+                        else MiuixIcons.Symbol.ExpandMore1
+                    ),
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+        if (!expanded) return@forEach
+        items(actions, key = { "tp-${provider.packageName}-${it.id}" }) { action ->
+            val placeholder = SavedThirdPartyAction(
+                packageName = provider.packageName,
+                signature = provider.signerDigest,
+                actionId = action.id,
+                contractVersion = action.contractVersion,
+                appLabel = provider.appLabel,
+                actionLabel = action.label,
+                kind = action.kind.wireName
+            )
+            ActionOptionCard(
+                action = AutomationAction(
+                    id = "third_party_${provider.packageName}_${action.id}",
+                    name = action.label,
+                    icon = "🔌",
+                    iconColor = Color(0xFF5856D6),
+                    description = action.description.orEmpty(),
+                    thirdPartyAction = placeholder
+                ),
+                onClick = { onConfigure(provider, action) }
+            )
         }
     }
 }

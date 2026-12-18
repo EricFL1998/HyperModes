@@ -59,6 +59,7 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.symbol.Settings
 import top.yukonga.miuix.kmp.icon.symbol.Tasks
 import top.yukonga.miuix.kmp.icon.symbol.Tune
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -82,6 +83,7 @@ fun MainTabsScreen(
     automationRefreshTrigger: Int = 0,
     onCreateAutomation: (name: String, icon: String) -> Boolean = { _, _ -> true },
     onEditAutomation: (com.banana.hypermodes.automation.SavedAutomation) -> Unit = {},
+    onOpenThirdPartyAccess: () -> Unit = {},
 ) {
     val coroutineScope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -164,7 +166,8 @@ fun MainTabsScreen(
                     onDoneEdit = onDoneEdit,
                     showFab = false,
                     showCreateDialog = false,
-                    bottomBarPadding = bottomBarPadding
+                    bottomBarPadding = bottomBarPadding,
+                    onOpenThirdPartyAccess = onOpenThirdPartyAccess
                 )
                 1 -> AutomationsScreen(
                     onBack = onBack,
@@ -253,7 +256,8 @@ fun ModesListScreenContent(
     onDoneEdit: (Mode) -> Boolean,
     showFab: Boolean = true,
     showCreateDialog: Boolean = true,
-    bottomBarPadding: Dp = 0.dp
+    bottomBarPadding: Dp = 0.dp,
+    onOpenThirdPartyAccess: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showCreateDialogLocal by remember { mutableStateOf(false) }
@@ -303,7 +307,15 @@ fun ModesListScreenContent(
                 progressiveBlur = true,
                 title = stringResource(R.string.modes),
                 scrollBehavior = scrollBehavior,
-                navigationIcon = { GlassBackButton(onClick = onBack) }
+                navigationIcon = { GlassBackButton(onClick = onBack) },
+                actions = {
+                    GlassIconButton(onClick = onOpenThirdPartyAccess) {
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.Settings.toImageVector(),
+                            contentDescription = stringResource(R.string.third_party_access_title)
+                        )
+                    }
+                }
             )
         },
         floatingActionButton = if (showFab) {

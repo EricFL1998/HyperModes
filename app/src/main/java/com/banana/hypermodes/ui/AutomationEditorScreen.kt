@@ -1630,6 +1630,10 @@ private fun ParamChip(
                 }
             }
         }
+        is BlockParameter.ActionRefParam -> {
+            label = param.action.actionLabel.ifBlank { param.action.actionId }
+            onClick = {}
+        }
         is BlockParameter.BooleanParam -> {
             label = stringResource(if (param.value) R.string.mode_on else R.string.mode_off)
             onClick = { onChange(param.copy(value = !param.value)) }
@@ -3018,6 +3022,22 @@ private fun ParameterEditor(
 ) {
     val context = LocalContext.current
     when (param) {
+        is BlockParameter.ActionRefParam -> {
+            Column {
+                Text(
+                    text = param.label,
+                    style = MiuixTheme.textStyles.body2
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = listOf(param.action.appLabel, param.action.actionLabel)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                        .ifBlank { param.action.actionId },
+                    style = MiuixTheme.textStyles.body1
+                )
+            }
+        }
         is BlockParameter.BooleanParam -> {
             Row(
                 modifier = Modifier.fillMaxWidth(),

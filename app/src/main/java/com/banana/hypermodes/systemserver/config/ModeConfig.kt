@@ -44,7 +44,10 @@ data class ModeConfig(
     val wallpaper: WallpaperConfig? = null,
 
     // Contact filter
-    val contactFilter: ContactFilter = ContactFilter.ALL
+    val contactFilter: ContactFilter = ContactFilter.ALL,
+
+    // Third-party SDK actions applied by this mode
+    val appActions: List<com.banana.hypermodes.data.SavedThirdPartyAction> = emptyList()
 )
 
 @Serializable

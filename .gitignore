@@ -14,6 +14,21 @@
 !app/src/main/AndroidManifest.xml
 !app/build.gradle.kts
 
+# Third-party SDK library module
+!sdk/
+!sdk/build.gradle.kts
+!sdk/src/
+!sdk/src/main/
+!sdk/src/main/AndroidManifest.xml
+!sdk/src/main/aidl/
+!sdk/src/main/aidl/**
+!sdk/src/main/java/
+!sdk/src/main/java/**
+!sdk/src/test/
+!sdk/src/test/java/
+!sdk/src/test/java/**
+sdk/build/
+
 # Intent Catcher is a separate APK built with the same Gradle wrapper.
 !intent-catcher/
 !intent-catcher/build.gradle.kts

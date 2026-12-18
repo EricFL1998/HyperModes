@@ -5,6 +5,10 @@
     <!-- Guards the command receiver inside DeskClock; only apps signed with
          our certificate (i.e. this app itself) can trigger it. -->
     <permission
+        android:name="io.github.ericfl1998.hypermodes.permission.EXECUTE_SDK_ACTION"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.ericfl1998.hypermodes.permission.EXECUTE_SDK_ACTION" />
+    <permission
         android:name="${applicationId}.permission.CONTROL"
         android:protectionLevel="signature" />
     <uses-permission android:name="${applicationId}.permission.CONTROL" />
@@ -64,6 +68,9 @@
         </intent>
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="io.github.ericfl1998.hypermodes.sdk.ACTION_PROVIDER" />
         </intent>
     </queries>
 
@@ -135,6 +142,13 @@
             android:authorities="${applicationId}.provider.watch-modes"
             android:exported="true"
             android:permission="${applicationId}.permission.WATCH_MODE_CONTROL" />
+
+        <!-- Executes third-party SDK actions for the system_server engine under the app UID. -->
+        <provider
+            android:name=".thirdparty.ThirdPartyActionProvider"
+            android:authorities="${applicationId}.provider.third-party"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS" />
 
         <!-- Delivers custom automation broadcasts under the app UID. -->
         <provider

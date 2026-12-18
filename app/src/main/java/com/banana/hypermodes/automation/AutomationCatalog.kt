@@ -102,6 +102,9 @@ object AutomationCatalog {
         // 发送意图由已导入的意图动态生成；保留隐藏条目保证 BlockType 完备性
         Entry("send_intent", "应用意图", R.string.automation_action_send_intent, "📨", Color(0xFF5856D6), R.string.automation_action_send_intent_desc, Category.APP, hidden = true),
 
+        // 第三方应用操作由已发现的 SDK 应用动态生成；保留隐藏条目保证 BlockType 完备性
+        Entry("third_party_action", "第三方应用", R.string.third_party_apps, "🔌", Color(0xFF5856D6), R.string.third_party_action_desc, Category.APP, hidden = true),
+
         // ==================== 控制流 ====================
         Entry("if_condition", "如果条件判断", R.string.automation_action_if_condition, "🔀", Color(0xFF34C759), R.string.automation_action_if_condition_desc, Category.CONTROL_FLOW),
         Entry("repeat_count", "重复 N 次", R.string.automation_action_repeat_count, "🔁", Color(0xFF5856D6), R.string.automation_action_repeat_count_desc, Category.CONTROL_FLOW),

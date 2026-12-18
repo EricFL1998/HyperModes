@@ -206,6 +206,7 @@ internal fun ModeDetailScreen(
     onOpenIntentTriggerPicker: (Mode) -> Unit,
     onOpenDrivingBluetoothPicker: (Mode) -> Unit,
     onOpenDeviceControl: (Mode) -> Unit,
+    onOpenAppActions: (Mode) -> Unit = {},
     onOpenDrivingDetect: (Mode) -> Unit,
     /** caller: "lock" 或 "desktop"，用于进入对应的自定义界面。 */
     onOpenWallpaper: (Mode, String) -> Boolean,
@@ -959,6 +960,16 @@ internal fun ModeDetailScreen(
                             checked = false,
                             onCheckedChange = {},
                             onClick = { onOpenDeviceControl(editedMode) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        // Third-party SDK actions entry in the More settings Card
+                        SettingItem(
+                            title = stringResource(R.string.third_party_actions),
+                            subtitle = appActionsSummary(editedMode.settings),
+                            checked = false,
+                            onCheckedChange = {},
+                            onClick = { onOpenAppActions(editedMode) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

@@ -27,7 +27,14 @@ import com.banana.hypermodes.utils.HyperLog
 import com.banana.hypermodes.utils.SunTimes
 import com.banana.hypermodes.utils.HolidayCalendar
 import com.banana.hypermodes.bridge.ModeControlBridge
+import com.banana.hypermodes.data.SavedThirdPartyAction
+import com.banana.hypermodes.thirdparty.ThirdPartyActionDispatch
+import com.banana.hypermodes.thirdparty.ThirdPartyExecutionResult
+import com.banana.hypermodes.thirdparty.ThirdPartyReasons
+import io.github.ericfl1998.hypermodes.sdk.ReceiptStatus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -332,6 +339,7 @@ class AutomationExecutor internal constructor(
             is BlockType.UnsuspendApps -> executeUnsuspendApps(block)
             is BlockType.SendIntent -> executeSendIntent(block)
             is BlockType.Speak -> executeSpeak(block)
+            is BlockType.ThirdPartyAction -> executeThirdPartyAction(block)
 
             // ==================== 控制流 ====================
             is BlockType.IfCondition -> executeIf(block, steps)
@@ -1378,6 +1386,90 @@ class AutomationExecutor internal constructor(
     }
 
     /** TTS 朗读：等待语音引擎初始化后朗读文本，读完释放引擎。 */
+    private suspend fun executeThirdPartyAction(block: AutomationBlock): ExecutionResult {
+        val ref = (block.parameters.firstOrNull { it.key == "action" } as? BlockParameter.ActionRefParam)?.action
+            ?: return ExecutionResult(
+                false,
+                message(R.string.third_party_exec_missing),
+                block.id
+            )
+        val result = try {
+            withContext(Dispatchers.IO) {
+                ThirdPartyActionDispatch.execute(context, ref, "automation")
+            }
+        } catch (e: Exception) {
+            return ExecutionResult(
+                false,
+                logFailure(message(R.string.third_party_exec_failed, e.message ?: ""), e),
+                block.id
+            )
+        }
+        return when (result) {
+            is ThirdPartyExecutionResult.Receipt -> when (result.receipt.status) {
+                ReceiptStatus.SUCCESS -> ExecutionResult(
+                    true,
+                    result.receipt.message?.takeIf { it.isNotBlank() }
+                        ?: message(R.string.third_party_exec_success),
+                    block.id
+                )
+                ReceiptStatus.INVALID_ARGUMENT -> ExecutionResult(
+                    false,
+                    message(
+                        R.string.third_party_exec_invalid_argument,
+                        result.receipt.fieldId ?: "",
+                        result.receipt.message ?: ""
+                    ),
+                    block.id
+                )
+                ReceiptStatus.UNSUPPORTED_ACTION -> ExecutionResult(
+                    false,
+                    message(R.string.third_party_exec_unsupported),
+                    block.id
+                )
+                ReceiptStatus.USER_ACTION_REQUIRED -> ExecutionResult(
+                    false,
+                    message(
+                        R.string.third_party_exec_user_action,
+                        result.receipt.message ?: ""
+                    ),
+                    block.id
+                )
+                else -> ExecutionResult(
+                    false,
+                    message(
+                        R.string.third_party_exec_failed,
+                        result.receipt.message ?: result.receipt.status
+                    ),
+                    block.id
+                )
+            }
+            is ThirdPartyExecutionResult.NotExecuted -> ExecutionResult(
+                false,
+                when (result.reason) {
+                    ThirdPartyReasons.NOT_AUTHORIZED ->
+                        message(R.string.third_party_exec_not_authorized)
+                    ThirdPartyReasons.APP_NOT_INSTALLED ->
+                        message(R.string.third_party_exec_app_not_installed)
+                    ThirdPartyReasons.INVALID_ARGUMENT -> message(
+                        R.string.third_party_exec_invalid_argument,
+                        result.fieldId ?: "",
+                        result.message ?: ""
+                    )
+                    else -> message(
+                        R.string.third_party_exec_not_executed,
+                        result.reason
+                    )
+                },
+                block.id
+            )
+            is ThirdPartyExecutionResult.Unknown -> ExecutionResult(
+                false,
+                message(R.string.third_party_exec_unknown),
+                block.id
+            )
+        }
+    }
+
     private suspend fun executeSpeak(block: AutomationBlock): ExecutionResult {
         val text = block.stringParam("text").trim()
         if (text.isBlank()) return ExecutionResult(false, message(R.string.automation_execution_tts_no_text))

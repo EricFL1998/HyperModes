@@ -51,6 +51,8 @@ sealed class Screen {
     data class ModeDetail(val mode: Mode) : Screen()
     data class DisplayOptions(val mode: Mode) : Screen()
     data class DeviceControl(val mode: Mode) : Screen()
+    data class AppActions(val mode: Mode) : Screen()
+    object ThirdPartyAccess : Screen()
     data class Repeat(val mode: Mode) : Screen()
     data class CustomRepeat(val mode: Mode) : Screen()
     data class DrivingDetect(val mode: Mode) : Screen()
@@ -394,6 +396,9 @@ fun HyperModesApp() {
                         onEditAutomation = { automation ->
                             currentScreen = Screen.EditAutomation(automation.id)
                         },
+                        onOpenThirdPartyAccess = {
+                            currentScreen = Screen.ThirdPartyAccess
+                        },
                     )
                 }
                 is Screen.ModesList -> {
@@ -536,6 +541,10 @@ fun HyperModesApp() {
                             editingMode = updated
                             currentScreen = Screen.DeviceControl(updated)
                         },
+                        onOpenAppActions = { updated ->
+                            editingMode = updated
+                            currentScreen = Screen.AppActions(updated)
+                        },
                         onOpenDrivingDetect = { updated ->
                             editingMode = updated
                             currentScreen = Screen.DrivingDetect(updated)
@@ -596,6 +605,18 @@ fun HyperModesApp() {
                         mode = editingMode ?: screen.mode,
                         onBack = { currentScreen = Screen.ModeDetail(editingMode ?: screen.mode) },
                         onSave = ::saveEditedMode
+                    )
+                }
+                is Screen.AppActions -> {
+                    AppActionsScreen(
+                        mode = editingMode ?: screen.mode,
+                        onBack = { currentScreen = Screen.ModeDetail(editingMode ?: screen.mode) },
+                        onSave = ::saveEditedMode
+                    )
+                }
+                is Screen.ThirdPartyAccess -> {
+                    ThirdPartyAccessScreen(
+                        onBack = { currentScreen = Screen.MainTabs }
                     )
                 }
                 is Screen.Repeat -> {
@@ -843,8 +864,8 @@ private fun sendScheduleToDeskClock(context: Context, schedule: com.banana.hyper
 private fun Screen.depth(): Int = when (this) {
     is Screen.MainTabs -> 0
     is Screen.ModesList -> 0
-    is Screen.BedtimeIntro, is Screen.DrivingIntro, is Screen.ModeDetail -> 1
-    is Screen.DisplayOptions, is Screen.DeviceControl, is Screen.Repeat, is Screen.AppPicker,
+    is Screen.BedtimeIntro, is Screen.DrivingIntro, is Screen.ModeDetail, is Screen.ThirdPartyAccess -> 1
+    is Screen.DisplayOptions, is Screen.DeviceControl, is Screen.AppActions, is Screen.Repeat, is Screen.AppPicker,
     is Screen.AppTriggerPicker, is Screen.WifiTriggerPicker, is Screen.BluetoothTriggerPicker,
     is Screen.LocationTriggerPicker, is Screen.IntentTriggerPicker,
     is Screen.DrivingBluetoothPicker,

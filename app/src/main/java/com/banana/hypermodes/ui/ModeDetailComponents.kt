@@ -244,6 +244,19 @@ fun deviceControlSummary(settings: ModeSettings): String {
     }
 }
 
+@Composable
+fun appActionsSummary(settings: ModeSettings): String {
+    val actions = settings.appActions
+    if (actions.isEmpty()) return stringResource(R.string.third_party_actions_none)
+    val labels = actions.map {
+        "${it.appLabel.ifBlank { it.packageName }} · ${it.actionLabel.ifBlank { it.actionId }}"
+    }
+    return when {
+        labels.size <= 2 -> labels.joinToString(stringResource(R.string.list_separator))
+        else -> stringResource(R.string.and_n_more, labels[0], labels[1], labels.size - 2)
+    }
+}
+
 /** Clickable settings row with a value label on the right (图三/图四 style). */
 @Composable
 fun ValueSettingItem(
