@@ -52,6 +52,7 @@ sealed class Screen {
     data class DisplayOptions(val mode: Mode) : Screen()
     data class DeviceControl(val mode: Mode) : Screen()
     data class AppActions(val mode: Mode) : Screen()
+    object Settings : Screen()
     object ThirdPartyAccess : Screen()
     data class Repeat(val mode: Mode) : Screen()
     data class CustomRepeat(val mode: Mode) : Screen()
@@ -396,8 +397,8 @@ fun HyperModesApp() {
                         onEditAutomation = { automation ->
                             currentScreen = Screen.EditAutomation(automation.id)
                         },
-                        onOpenThirdPartyAccess = {
-                            currentScreen = Screen.ThirdPartyAccess
+                        onOpenSettings = {
+                            currentScreen = Screen.Settings
                         },
                     )
                 }
@@ -614,9 +615,15 @@ fun HyperModesApp() {
                         onSave = ::saveEditedMode
                     )
                 }
+                is Screen.Settings -> {
+                    AppSettingsScreen(
+                        onBack = { currentScreen = Screen.MainTabs },
+                        onOpenThirdPartyAccess = { currentScreen = Screen.ThirdPartyAccess }
+                    )
+                }
                 is Screen.ThirdPartyAccess -> {
                     ThirdPartyAccessScreen(
-                        onBack = { currentScreen = Screen.MainTabs }
+                        onBack = { currentScreen = Screen.Settings }
                     )
                 }
                 is Screen.Repeat -> {
@@ -864,7 +871,7 @@ private fun sendScheduleToDeskClock(context: Context, schedule: com.banana.hyper
 private fun Screen.depth(): Int = when (this) {
     is Screen.MainTabs -> 0
     is Screen.ModesList -> 0
-    is Screen.BedtimeIntro, is Screen.DrivingIntro, is Screen.ModeDetail, is Screen.ThirdPartyAccess -> 1
+    is Screen.BedtimeIntro, is Screen.DrivingIntro, is Screen.ModeDetail, is Screen.Settings, is Screen.ThirdPartyAccess -> 1
     is Screen.DisplayOptions, is Screen.DeviceControl, is Screen.AppActions, is Screen.Repeat, is Screen.AppPicker,
     is Screen.AppTriggerPicker, is Screen.WifiTriggerPicker, is Screen.BluetoothTriggerPicker,
     is Screen.LocationTriggerPicker, is Screen.IntentTriggerPicker,

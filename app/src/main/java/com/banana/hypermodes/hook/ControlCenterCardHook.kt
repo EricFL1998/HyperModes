@@ -2,12 +2,15 @@ package com.banana.hypermodes.hook
 
 import android.app.ActivityManager
 import android.content.Context
+import android.database.ContentObserver
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import android.content.SharedPreferences
 import android.content.res.Resources
 import android.view.View
 import com.banana.hypermodes.controlcenter.FocusCardDetailFactory
+import com.banana.hypermodes.data.ControlCenterSettings
 import com.banana.hypermodes.controlcenter.FocusCardStateRepository
 import com.banana.hypermodes.controlcenter.FocusCardTileClasses
 import com.banana.hypermodes.controlcenter.FocusCardTileProvider
@@ -37,6 +40,7 @@ class ControlCenterCardHook(private val module: XposedModule) {
 
     fun install(systemUiClassLoader: ClassLoader) {
         if (!markInstalling(systemUiClassLoader)) return
+        ensureTileSettingObserver(systemUiClassLoader)
         ensureFocusTileLarge(systemUiClassLoader)
         try {
             val factoryClass = load(systemUiClassLoader, MIUI_QS_FACTORY)
@@ -200,8 +204,8 @@ class ControlCenterCardHook(private val module: XposedModule) {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val original = chain.proceed()
                     return try {
-                        val appended = appendFocusSpec(original)
-                        if (original is List<*> && appended is List<*> && appended !== original &&
+                        val appended = appendFocusSpec(original, isFocusTileEnabled())
+                        if (isFocusTileEnabled() && original is List<*> && appended is List<*> && appended !== original &&
                             !original.contains(FOCUS_CARD_SPEC) && appendShapeLogged.compareAndSet(false, true)
                         ) {
                             logMsg("Focus spec appended to card style list size=" + original.size)
@@ -241,7 +245,9 @@ class ControlCenterCardHook(private val module: XposedModule) {
             .intercept(object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val result = chain.proceed()
-                    if (applyFocusCardSizing(chain.thisObject) && focusSizingLogged.compareAndSet(false, true)) {
+                    if (isFocusTileEnabled() && applyFocusCardSizing(chain.thisObject) &&
+                        focusSizingLogged.compareAndSet(false, true)
+                    ) {
                         logMsg("Focus card horizontal sizing applied")
                     }
                     return result
@@ -340,7 +346,22 @@ class ControlCenterCardHook(private val module: XposedModule) {
 
     private fun injectIntoTileSpecSet(set: Set<*>, classLoader: ClassLoader): Set<Any> {
         val spec = createTileSpec(classLoader, FOCUS_CARD_SPEC)
-        if (spec == null || set.contains(spec)) {
+        if (spec == null) {
+            @Suppress("UNCHECKED_CAST")
+            return set as Set<Any>
+        }
+        if (!isFocusTileEnabled()) {
+            if (!set.contains(spec)) {
+                @Suppress("UNCHECKED_CAST")
+                return set as Set<Any>
+            }
+            val filtered = LinkedHashSet<Any>()
+            for (item in set) {
+                if (item != null && item != spec) filtered.add(item)
+            }
+            return Collections.unmodifiableSet(filtered)
+        }
+        if (set.contains(spec)) {
             @Suppress("UNCHECKED_CAST")
             return set as Set<Any>
         }
@@ -368,7 +389,7 @@ class ControlCenterCardHook(private val module: XposedModule) {
                         if (extractedSpec?.contains("hypermode") == true || tile?.javaClass?.name?.contains("Tile") == true) {
                             logMsg("SizedTileImpl: tileClass=" + tile?.javaClass?.simpleName + ", spec=" + extractedSpec + ", width=" + chain.args.getOrNull(0))
                         }
-                        if (extractedSpec == FOCUS_CARD_SPEC) {
+                        if (extractedSpec == FOCUS_CARD_SPEC && isFocusTileEnabled()) {
                            val currentWidth = chain.args.getOrNull(0) as? Int ?: 1
                            if (currentWidth <= 1) {
                                chain.args[0] = 2
@@ -406,7 +427,7 @@ class ControlCenterCardHook(private val module: XposedModule) {
                             if (specString?.contains("hypermode") == true) {
                                 logMsg("isIconTile on " + clazz.simpleName + ": specString=" + specString)
                             }
-                           if (specString == FOCUS_CARD_SPEC) {
+                           if (specString == FOCUS_CARD_SPEC && isFocusTileEnabled()) {
                                logMsg("Forcing $FOCUS_CARD_SPEC as large tile via " + clazz.simpleName + ".isIconTile")
                                return false
                            }
@@ -534,7 +555,7 @@ class ControlCenterCardHook(private val module: XposedModule) {
             .intercept(object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val spec = chain.args.firstOrNull()
-                    if (spec != null && getTileSpecString(spec) == FOCUS_CARD_SPEC) {
+                    if (isFocusTileEnabled() && spec != null && getTileSpecString(spec) == FOCUS_CARD_SPEC) {
                         logMsg("Forcing hypermodes_focus as large tile")
                         return false
                     }
@@ -562,6 +583,8 @@ class ControlCenterCardHook(private val module: XposedModule) {
             .intercept(object : XposedInterface.Hooker {
                 override fun intercept(chain: XposedInterface.Chain): Any? {
                     val spec = chain.args.firstOrNull() as? String
+                    chain.thisObject?.let { trackFactory(it) }
+                    if (spec == FOCUS_CARD_SPEC && !isFocusTileEnabled()) return chain.proceed()
                     runCatching { ensureFocusTilePersisted(chain.thisObject, classLoader) }
                         .onFailure { logPersistFailureOnce(it) }
                     if (spec != FOCUS_CARD_SPEC) return chain.proceed()
@@ -591,17 +614,7 @@ class ControlCenterCardHook(private val module: XposedModule) {
         if (!shouldPersist) return
         var persisted = false
         try {
-            val host = resolveOs4Host(owner)
-            val interactorField = findField(host.javaClass, "interactor")
-                ?: throw NoSuchFieldException("${host.javaClass.name}.interactor")
-            interactorField.isAccessible = true
-            val interactor = interactorField.get(host)
-                ?: throw IllegalStateException("MiuiQSHostAdapter.interactor is null")
-            if (interactor.javaClass.name != CURRENT_TILES_INTERACTOR) {
-                throw IllegalStateException(
-                    "Expected $CURRENT_TILES_INTERACTOR, got ${interactor.javaClass.name}"
-                )
-            }
+            val interactor = resolveCurrentTilesInteractor(owner)
             val tileSpecClass = load(classLoader, TILE_SPEC_CLASS)
             val companionClass = load(classLoader, "$TILE_SPEC_CLASS\$Companion")
             val createMethod = companionClass.getDeclaredMethod("create", String::class.java)
@@ -620,6 +633,85 @@ class ControlCenterCardHook(private val module: XposedModule) {
                 if (persisted) persistedFactories.getOrPut(owner) { mutableSetOf() }.add(userId)
             }
         }
+    }
+
+    private fun resolveCurrentTilesInteractor(factory: Any): Any {
+        val host = resolveOs4Host(factory)
+        val interactorField = findField(host.javaClass, "interactor")
+            ?: throw NoSuchFieldException("${host.javaClass.name}.interactor")
+        interactorField.isAccessible = true
+        val interactor = interactorField.get(host)
+            ?: throw IllegalStateException("MiuiQSHostAdapter.interactor is null")
+        if (interactor.javaClass.name != CURRENT_TILES_INTERACTOR) {
+            throw IllegalStateException(
+                "Expected $CURRENT_TILES_INTERACTOR, got ${interactor.javaClass.name}"
+            )
+        }
+        return interactor
+    }
+
+    private fun resolveSystemContext(): Context? = runCatching {
+        val at = Class.forName("android.app.ActivityThread")
+        val app = at.getMethod("currentApplication").invoke(null) as? Context
+        if (app != null) app else {
+            val thread = at.getMethod("currentActivityThread").invoke(null)
+            Reflect.call(thread, "getSystemContext") as? Context
+        }
+    }.getOrNull()
+
+    private fun isFocusTileEnabled(): Boolean {
+        val context = resolveSystemContext() ?: return true
+        return ControlCenterSettings.isTileEnabled(context)
+    }
+
+    private fun ensureTileSettingObserver(classLoader: ClassLoader) {
+        synchronized(observerLock) {
+            if (tileObserver != null) return
+            val context = resolveSystemContext()
+            if (context == null) {
+                Handler(Looper.getMainLooper()).postDelayed({ ensureTileSettingObserver(classLoader) }, 2_000L)
+                return
+            }
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    onTileSettingChanged(classLoader)
+                }
+            }
+            context.contentResolver.registerContentObserver(
+                Settings.Global.getUriFor(ControlCenterSettings.KEY_TILE_ENABLED),
+                false,
+                observer
+            )
+            tileObserver = observer
+            logMsg("Focus tile visibility observer registered")
+        }
+    }
+
+    private fun onTileSettingChanged(classLoader: ClassLoader) {
+        val enabled = isFocusTileEnabled()
+        val factories = synchronized(trackedFactoryLock) { trackedFactories.keys.toList() }
+        synchronized(persistLock) {
+            persistedFactories.clear()
+            persistingFactories.clear()
+        }
+        for (factory in factories) {
+            runCatching {
+                val interactor = resolveCurrentTilesInteractor(factory)
+                val tileSpec = createTileSpec(classLoader, FOCUS_CARD_SPEC) ?: return@runCatching
+                if (enabled) {
+                    val addTile = resolveAddTileMethod(interactor.javaClass, tileSpec)
+                    addTile.invoke(interactor, tileSpec, currentUserId())
+                } else {
+                    val removeTile = resolveRemoveTileMethod(interactor.javaClass, tileSpec)
+                    if (removeTile != null) removeTile.invoke(interactor, tileSpec, currentUserId())
+                }
+            }.onFailure { logMsg("Failed to apply Focus tile visibility change", it) }
+        }
+        logMsg("Focus tile visibility changed: enabled=$enabled")
+    }
+
+    private fun trackFactory(factory: Any) {
+        synchronized(trackedFactoryLock) { trackedFactories[factory] = true }
     }
 
     private fun createFocusTile(factory: Any?, classes: FocusCardTileClasses): Any {
@@ -853,6 +945,7 @@ class ControlCenterCardHook(private val module: XposedModule) {
         private const val MIUI_QS_DETAIL_CLOSE_LAMBDA = "com.android.systemui.qs.MiuiQSDetail\$2\$\$ExternalSyntheticLambda1"
         private const val CREATE_TILE = "createTile"
         private const val ADD_TILE = "addTile"
+        private const val REMOVE_TILE = "removeTile"
         private const val QS_CONTROLLER_CLASS = "miui.systemui.controlcenter.qs.QSController"
         private const val QS_CARDS_CONTROLLER_CLASS = "miui.systemui.controlcenter.panel.main.qs.QSCardsController"
         private const val SECONDARY_PARAMS_KT_CLASS =
@@ -873,6 +966,10 @@ class ControlCenterCardHook(private val module: XposedModule) {
         private val persistFailureTypes = mutableSetOf<String>()
         private val appendShapeLogged = AtomicBoolean(false)
         private val focusSizingLogged = AtomicBoolean(false)
+        private val observerLock = Any()
+        private var tileObserver: ContentObserver? = null
+        private val trackedFactoryLock = Any()
+        private val trackedFactories = java.util.WeakHashMap<Any, Boolean>()
 
         private fun loadClass(loader: ClassLoader, name: String): Class<*> =
             Class.forName(name, false, loader)
@@ -916,16 +1013,23 @@ class ControlCenterCardHook(private val module: XposedModule) {
             }
         }
 
-        internal fun appendFocusSpec(result: Any?): Any? {
+        internal fun appendFocusSpec(result: Any?, enabled: Boolean = true): Any? {
             if (result == null || result !is List<*>) return result
             val specs = ArrayList<String>(result.size + 1)
             for (item in result) {
                 val spec = item as? String ?: return result
-                specs += spec
+                if (enabled || spec != FOCUS_CARD_SPEC) specs += spec
             }
-            if (!specs.contains(FOCUS_CARD_SPEC)) specs += FOCUS_CARD_SPEC
+            if (enabled && !specs.contains(FOCUS_CARD_SPEC)) specs += FOCUS_CARD_SPEC
             return specs
         }
+
+        internal fun resolveRemoveTileMethod(interactorClass: Class<*>, tileSpec: Any): Method? =
+            interactorClass.declaredMethods.firstOrNull { method ->
+                method.name == REMOVE_TILE && method.parameterTypes.size == 2 &&
+                    method.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    method.parameterTypes[0].isInstance(tileSpec)
+            }?.apply { isAccessible = true }
 
         internal fun applyFocusCardSizing(controller: Any?): Boolean {
             if (controller == null) return false

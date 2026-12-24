@@ -83,7 +83,7 @@ fun MainTabsScreen(
     automationRefreshTrigger: Int = 0,
     onCreateAutomation: (name: String, icon: String) -> Boolean = { _, _ -> true },
     onEditAutomation: (com.banana.hypermodes.automation.SavedAutomation) -> Unit = {},
-    onOpenThirdPartyAccess: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
 ) {
     val coroutineScope = rememberCoroutineScope()
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -167,7 +167,7 @@ fun MainTabsScreen(
                     showFab = false,
                     showCreateDialog = false,
                     bottomBarPadding = bottomBarPadding,
-                    onOpenThirdPartyAccess = onOpenThirdPartyAccess
+                    onOpenSettings = onOpenSettings
                 )
                 1 -> AutomationsScreen(
                     onBack = onBack,
@@ -257,7 +257,7 @@ fun ModesListScreenContent(
     showFab: Boolean = true,
     showCreateDialog: Boolean = true,
     bottomBarPadding: Dp = 0.dp,
-    onOpenThirdPartyAccess: () -> Unit = {}
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showCreateDialogLocal by remember { mutableStateOf(false) }
@@ -309,10 +309,10 @@ fun ModesListScreenContent(
                 scrollBehavior = scrollBehavior,
                 navigationIcon = { GlassBackButton(onClick = onBack) },
                 actions = {
-                    GlassIconButton(onClick = onOpenThirdPartyAccess) {
+                    GlassIconButton(onClick = onOpenSettings) {
                         Icon(
                             imageVector = MiuixIcons.Symbol.Settings.toImageVector(),
-                            contentDescription = stringResource(R.string.third_party_access_title)
+                            contentDescription = stringResource(R.string.automation_symbol_settings)
                         )
                     }
                 }

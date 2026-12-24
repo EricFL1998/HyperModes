@@ -525,4 +525,10 @@
     <string name="third_party_reason_remote_error">远程调用失败</string>
     <string name="third_party_reason_provider_unavailable">HyperModes 应用进程不可用</string>
     <string name="third_party_signature_rotated_ok">已通过签名轮换校验</string>
+
+    <!-- App settings -->
+    <string name="control_center_tile_title">控制中心模式磁贴</string>
+    <string name="control_center_tile_desc">在控制中心显示模式卡片并控制模式</string>
+    <string name="control_center_tile_failed">设置未生效，请确认模块已在 LSPosed 中启用</string>
+    <string name="third_party_access_subtitle">查看授权、引用位置与最近结果</string>
 </resources>

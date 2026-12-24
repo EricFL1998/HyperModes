@@ -529,4 +529,10 @@
     <string name="third_party_reason_remote_error">remote call failed</string>
     <string name="third_party_reason_provider_unavailable">HyperModes app process unavailable</string>
     <string name="third_party_signature_rotated_ok">Signature rotation accepted</string>
+
+    <!-- App settings -->
+    <string name="control_center_tile_title">Control Center mode tile</string>
+    <string name="control_center_tile_desc">Show and control modes with a card in Control Center</string>
+    <string name="control_center_tile_failed">Could not apply setting. Make sure the module is active in LSPosed.</string>
+    <string name="third_party_access_subtitle">Review grants, references, and recent results</string>
 </resources>
