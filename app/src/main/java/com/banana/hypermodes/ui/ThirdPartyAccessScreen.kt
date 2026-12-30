@@ -282,12 +282,14 @@ private fun ActionAccessRow(
         val refsText = if (references.isEmpty()) {
             stringResource(R.string.third_party_no_references)
         } else {
+            val modesLabel = stringResource(R.string.modes)
+            val automationsLabel = stringResource(R.string.automations)
             references.joinToString("、") { ref ->
                 when (ref.kind) {
                     com.banana.hypermodes.thirdparty.ThirdPartyReference.Kind.MODE ->
-                        context.getString(R.string.modes) + " · " + ref.name
+                        modesLabel + " · " + ref.name
                     com.banana.hypermodes.thirdparty.ThirdPartyReference.Kind.AUTOMATION ->
-                        context.getString(R.string.automations) + " · " + ref.name
+                        automationsLabel + " · " + ref.name
                 }
             }
         }
